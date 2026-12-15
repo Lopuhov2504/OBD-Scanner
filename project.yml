@@ -1,0 +1,28 @@
+name: OBDScanner
+options:
+  bundleIdPrefix: com.lopuhov
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+  developmentLanguage: ru
+targets:
+  OBDScanner:
+    type: application
+    platform: iOS
+    sources:
+      - path: "OBDScannerApp (1).swift"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lopuhov.obdscanner
+        PRODUCT_NAME: OBD Scanner
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: "OBD Scanner"
+        INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: "Bluetooth нужен для подключения к совместимому OBD-II адаптеру."
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Локальная сеть нужна для подключения к Wi-Fi OBD-II адаптеру."
+        INFOPLIST_KEY_UIUserInterfaceStyle: Dark
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+    scheme:
+      testTargets: []
