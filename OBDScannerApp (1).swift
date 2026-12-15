@@ -1,0 +1,3221 @@
+//
+//  OBDScannerApp.swift
+//  Диагностика автомобиля через OBD-II (ELM327) для iPhone
+//
+//  Поддерживает: Bluetooth LE адаптеры и Wi-Fi адаптеры ELM327.
+//  iOS 16+, SwiftUI. Внешних библиотек не нужно.
+//
+
+import SwiftUI
+import CoreBluetooth
+import Network
+import UIKit
+
+// MARK: - Точка входа
+
+@main
+struct OBDScannerApp: App {
+    @StateObject private var obd = OBDService()
+    @StateObject private var kit = ServiceKit()
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(obd)
+                .environmentObject(kit)
+                .preferredColorScheme(.dark)
+        }
+    }
+}
+
+// MARK: - Ошибки
+
+enum OBDError: LocalizedError {
+    case message(String)
+    case timeout
+    case notConnected
+
+    var errorDescription: String? {
+        switch self {
+        case .message(let m): return m
+        case .timeout: return "Адаптер не ответил вовремя."
+        case .notConnected: return "Нет соединения с адаптером."
+        }
+    }
+}
+
+// MARK: - Модели
+
+enum Severity: Int, Comparable {
+    case info = 0, warning, critical
+
+    static func < (a: Severity, b: Severity) -> Bool { a.rawValue < b.rawValue }
+
+    var title: String {
+        switch self {
+        case .info: return "Не срочно"
+        case .warning: return "Требует внимания"
+        case .critical: return "Опасно: не продолжайте поездку"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .info: return "info.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        case .critical: return "xmark.octagon.fill"
+        }
+    }
+    var color: Color {
+        switch self {
+        case .info: return Theme.ok
+        case .warning: return Theme.warn
+        case .critical: return Theme.bad
+        }
+    }
+}
+
+enum DTCKind: String, CaseIterable, Identifiable {
+    case stored, pending, permanent
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .stored: return "Сохранённые ошибки"
+        case .pending: return "Ожидающие ошибки"
+        case .permanent: return "Постоянные ошибки"
+        }
+    }
+    var hint: String {
+        switch self {
+        case .stored: return "Подтверждённые неисправности, из-за них обычно горит Check Engine."
+        case .pending: return "Замечены один раз, ещё не подтверждены. Могут пропасть сами."
+        case .permanent: return "Нельзя стереть сканером — исчезнут сами после устранения причины и проверки ЭБУ."
+        }
+    }
+}
+
+struct DTCInfo {
+    let title: String
+    let severity: Severity
+    let causes: [String]
+    let fixes: [String]
+}
+
+struct DTC: Identifiable {
+    let code: String
+    let kind: DTCKind
+    var id: String { kind.rawValue + code }
+    var info: DTCInfo { DTCDatabase.info(for: code) }
+}
+
+struct BLEDevice: Identifiable, Equatable {
+    let id: UUID
+    let name: String
+    var rssi: Int
+}
+
+enum LinkKind: String, CaseIterable, Identifiable {
+    case ble = "Bluetooth LE"
+    case wifi = "Wi-Fi"
+    var id: String { rawValue }
+}
+
+struct LivePID: Identifiable {
+    let pid: UInt8
+    let name: String
+    let unit: String
+    let icon: String
+    let decimals: Int
+    let decode: ([UInt8]) -> Double?
+    var id: UInt8 { pid }
+
+    static let all: [LivePID] = [
+        LivePID(pid: 0x0C, name: "Обороты", unit: "об/мин", icon: "gauge", decimals: 0,
+                decode: { $0.count > 1 ? (Double($0[0]) * 256 + Double($0[1])) / 4 : nil }),
+        LivePID(pid: 0x0D, name: "Скорость", unit: "км/ч", icon: "speedometer", decimals: 0,
+                decode: { $0.count > 0 ? Double($0[0]) : nil }),
+        LivePID(pid: 0x05, name: "Температура ОЖ", unit: "°C", icon: "thermometer.medium", decimals: 0,
+                decode: { $0.count > 0 ? Double($0[0]) - 40 : nil }),
+        LivePID(pid: 0x5C, name: "Температура масла", unit: "°C", icon: "drop.fill", decimals: 0,
+                decode: { $0.count > 0 ? Double($0[0]) - 40 : nil }),
+        LivePID(pid: 0x0F, name: "Темп. впуска", unit: "°C", icon: "wind", decimals: 0,
+                decode: { $0.count > 0 ? Double($0[0]) - 40 : nil }),
+        LivePID(pid: 0x04, name: "Нагрузка двигателя", unit: "%", icon: "engine.combustion", decimals: 0,
+                decode: { $0.count > 0 ? Double($0[0]) * 100 / 255 : nil }),
+        LivePID(pid: 0x11, name: "Дроссель", unit: "%", icon: "slider.horizontal.3", decimals: 0,
+                decode: { $0.count > 0 ? Double($0[0]) * 100 / 255 : nil }),
+        LivePID(pid: 0x0B, name: "Давление во впуске", unit: "кПа", icon: "arrow.down.to.line", decimals: 0,
+                decode: { $0.count > 0 ? Double($0[0]) : nil }),
+        LivePID(pid: 0x10, name: "Расход воздуха (MAF)", unit: "г/с", icon: "fan", decimals: 1,
+                decode: { $0.count > 1 ? (Double($0[0]) * 256 + Double($0[1])) / 100 : nil }),
+        LivePID(pid: 0x06, name: "Кор. смеси краткоср.", unit: "%", icon: "plusminus", decimals: 1,
+                decode: { $0.count > 0 ? (Double($0[0]) - 128) * 100 / 128 : nil }),
+        LivePID(pid: 0x07, name: "Кор. смеси долгоср.", unit: "%", icon: "plusminus.circle", decimals: 1,
+                decode: { $0.count > 0 ? (Double($0[0]) - 128) * 100 / 128 : nil }),
+        LivePID(pid: 0x2F, name: "Уровень топлива", unit: "%", icon: "fuelpump.fill", decimals: 0,
+                decode: { $0.count > 0 ? Double($0[0]) * 100 / 255 : nil }),
+        LivePID(pid: 0x42, name: "Напряжение бортсети", unit: "В", icon: "bolt.fill", decimals: 1,
+                decode: { $0.count > 1 ? (Double($0[0]) * 256 + Double($0[1])) / 1000 : nil }),
+    ]
+}
+
+// MARK: - Транспорт (Bluetooth LE / Wi-Fi)
+
+protocol OBDTransport: AnyObject {
+    var onReceive: ((String) -> Void)? { get set }
+    var onClosed: (() -> Void)? { get set }
+    func send(_ text: String)
+    func close()
+}
+
+/// Bluetooth Low Energy. Классические (не-LE) ELM327 адаптеры iPhone НЕ поддерживает.
+final class BLETransport: NSObject, ObservableObject, OBDTransport, CBCentralManagerDelegate, CBPeripheralDelegate {
+    @Published var devices: [BLEDevice] = []
+    @Published var isScanning = false
+    @Published var btMessage = "Проверка Bluetooth…"
+
+    var onReceive: ((String) -> Void)?
+    var onClosed: (() -> Void)?
+
+    private var central: CBCentralManager!
+    private var found: [UUID: CBPeripheral] = [:]
+    private var peripheral: CBPeripheral?
+    private var writeChar: CBCharacteristic?
+    private var notifyChar: CBCharacteristic?
+    private var anyWrite: CBCharacteristic?
+    private var anyNotify: CBCharacteristic?
+    private var servicesLeft = 0
+    private var ready = false
+    private var completion: ((Result<Void, Error>) -> Void)?
+
+    override init() {
+        super.init()
+        central = CBCentralManager(delegate: self, queue: .main)
+    }
+
+    // Поиск
+    func startScan() {
+        guard central.state == .poweredOn else { return }
+        devices = []
+        found = [:]
+        central.scanForPeripherals(withServices: nil, options: nil)
+        isScanning = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.stopScan() }
+    }
+
+    func stopScan() {
+        central.stopScan()
+        isScanning = false
+    }
+
+    // Подключение
+    func connect(_ id: UUID, completion: @escaping (Result<Void, Error>) -> Void) {
+        guard let p = found[id] else {
+            completion(.failure(OBDError.message("Устройство не найдено. Повторите поиск.")))
+            return
+        }
+        stopScan()
+        self.completion = completion
+        peripheral = p
+        p.delegate = self
+        writeChar = nil; notifyChar = nil; anyWrite = nil; anyNotify = nil
+        ready = false
+        central.connect(p, options: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+            self?.finish(.failure(OBDError.message("Не удалось подключиться к адаптеру (таймаут).")))
+        }
+    }
+
+    private func finish(_ r: Result<Void, Error>) {
+        guard let c = completion else { return }
+        completion = nil
+        c(r)
+        if case .failure = r, let p = peripheral { central.cancelPeripheralConnection(p) }
+    }
+
+    // OBDTransport
+    func send(_ text: String) {
+        guard let p = peripheral, let c = writeChar, let data = text.data(using: .utf8) else { return }
+        let type: CBCharacteristicWriteType = c.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
+        let chunk = max(20, p.maximumWriteValueLength(for: type))
+        var offset = 0
+        while offset < data.count {
+            let end = min(offset + chunk, data.count)
+            p.writeValue(data.subdata(in: offset..<end), for: c, type: type)
+            offset = end
+        }
+    }
+
+    func close() {
+        if let p = peripheral { central.cancelPeripheralConnection(p) }
+    }
+
+    // CBCentralManagerDelegate
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        switch central.state {
+        case .poweredOn: btMessage = "Bluetooth включён"
+        case .poweredOff: btMessage = "Включите Bluetooth в настройках iPhone"
+        case .unauthorized: btMessage = "Нет доступа к Bluetooth. Разрешите в Настройки → Приложения → это приложение"
+        case .unsupported: btMessage = "Bluetooth LE не поддерживается"
+        default: btMessage = "Bluetooth недоступен"
+        }
+    }
+
+    func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
+                        advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        let name = peripheral.name ?? (advertisementData[CBAdvertisementDataLocalNameKey] as? String)
+        guard let name, !name.isEmpty else { return }
+        found[peripheral.identifier] = peripheral
+        let dev = BLEDevice(id: peripheral.identifier, name: name, rssi: RSSI.intValue)
+        if let i = devices.firstIndex(where: { $0.id == dev.id }) { devices[i] = dev } else { devices.append(dev) }
+        devices.sort { $0.rssi > $1.rssi }
+    }
+
+    func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        peripheral.discoverServices(nil)
+    }
+
+    func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        finish(.failure(error ?? OBDError.message("Ошибка подключения")))
+    }
+
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        if completion != nil { finish(.failure(OBDError.message("Адаптер отключился во время подключения."))) }
+        writeChar = nil
+        onClosed?()
+    }
+
+    // CBPeripheralDelegate
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard let services = peripheral.services, !services.isEmpty else {
+            finish(.failure(OBDError.message("У устройства нет сервисов. Это точно OBD-адаптер с Bluetooth LE?")))
+            return
+        }
+        servicesLeft = services.count
+        for s in services { peripheral.discoverCharacteristics(nil, for: s) }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        servicesLeft -= 1
+        var w: CBCharacteristic?
+        var n: CBCharacteristic?
+        for ch in service.characteristics ?? [] {
+            if n == nil, ch.properties.contains(.notify) || ch.properties.contains(.indicate) { n = ch }
+            if w == nil, ch.properties.contains(.write) || ch.properties.contains(.writeWithoutResponse) { w = ch }
+        }
+        let standard = ["1800", "1801", "180A", "180F"]
+        if !standard.contains(service.uuid.uuidString) {
+            if writeChar == nil, let w, let n { writeChar = w; notifyChar = n }
+            if anyWrite == nil { anyWrite = w }
+            if anyNotify == nil { anyNotify = n }
+        }
+        if !ready, writeChar != nil {
+            activate(peripheral)
+        } else if servicesLeft == 0, !ready {
+            if let w = anyWrite, let n = anyNotify {
+                writeChar = w; notifyChar = n
+                activate(peripheral)
+            } else {
+                finish(.failure(OBDError.message("Не найдены каналы обмена данными. Адаптер не подходит.")))
+            }
+        }
+    }
+
+    private func activate(_ p: CBPeripheral) {
+        guard let n = notifyChar else { return }
+        ready = true
+        p.setNotifyValue(true, for: n)
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        if let error { finish(.failure(error)) } else { finish(.success(())) }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard let data = characteristic.value, !data.isEmpty else { return }
+        onReceive?(String(decoding: data, as: UTF8.self))
+    }
+}
+
+/// Wi-Fi адаптер (обычно 192.168.0.10, порт 35000). Сначала подключите iPhone к Wi-Fi сети адаптера.
+final class WiFiTransport: OBDTransport {
+    var onReceive: ((String) -> Void)?
+    var onClosed: (() -> Void)?
+    private var connection: NWConnection?
+
+    func connect(host: String, port: UInt16, completion: @escaping (Result<Void, Error>) -> Void) {
+        guard let p = NWEndpoint.Port(rawValue: port) else {
+            completion(.failure(OBDError.message("Неверный порт")))
+            return
+        }
+        let c = NWConnection(host: NWEndpoint.Host(host), port: p, using: .tcp)
+        connection = c
+        var done = false
+        c.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .ready:
+                if !done { done = true; completion(.success(())); self?.receiveLoop() }
+            case .failed(let e):
+                if !done { done = true; completion(.failure(e)) } else { self?.onClosed?() }
+            case .cancelled:
+                if done { self?.onClosed?() }
+            default: break
+            }
+        }
+        c.start(queue: .main)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            if !done {
+                done = true
+                c.cancel()
+                completion(.failure(OBDError.message("Не удалось подключиться по Wi-Fi. Вы подключены к сети адаптера?")))
+            }
+        }
+    }
+
+    private func receiveLoop() {
+        connection?.receive(minimumIncompleteLength: 1, maximumLength: 1024) { [weak self] data, _, isComplete, error in
+            if let data, !data.isEmpty { self?.onReceive?(String(decoding: data, as: UTF8.self)) }
+            if error != nil || isComplete { self?.onClosed?(); return }
+            self?.receiveLoop()
+        }
+    }
+
+    func send(_ text: String) {
+        connection?.send(content: text.data(using: .utf8), completion: .contentProcessed { _ in })
+    }
+
+    func close() {
+        connection?.cancel()
+        connection = nil
+    }
+}
+
+// MARK: - Сервис работы с ELM327 / OBD-II
+
+@MainActor
+final class OBDService: ObservableObject {
+    let ble = BLETransport()
+
+    @Published var status = "Не подключено"
+    @Published var isConnected = false
+    @Published var isConnecting = false
+    @Published var isWorking = false
+    @Published var protocolName = ""
+    @Published var vin = ""
+    @Published var log: [String] = []
+
+    @Published var milOn = false
+    @Published var reportedCount = 0
+    @Published var codes: [DTC] = []
+    @Published var hasScanned = false
+    @Published var lastError: String?
+    @Published var infoMessage: String?
+
+    @Published var liveRunning = false
+    @Published var liveValues: [UInt8: Double] = [:]
+
+    private var transport: OBDTransport?
+    private var isCAN = true
+    private var buffer = ""
+    private var waiter: CheckedContinuation<String, Error>?
+    private var timeoutTask: Task<Void, Never>?
+    private var liveTask: Task<Void, Never>?
+    private var unsupported = Set<UInt8>()
+    private var busy = false
+
+    // MARK: Подключение
+
+    func connectBLE(_ device: BLEDevice) {
+        guard !isConnecting else { return }
+        disconnect()
+        isConnecting = true
+        status = "Подключение к \(device.name)…"
+        ble.connect(device.id) { [weak self] result in
+            Task { @MainActor in
+                guard let self else { return }
+                switch result {
+                case .success: self.startSession(self.ble, name: device.name)
+                case .failure(let e): self.failConnect(e.localizedDescription)
+                }
+            }
+        }
+    }
+
+    func connectWiFi(host: String, port: UInt16) {
+        guard !isConnecting else { return }
+        disconnect()
+        isConnecting = true
+        status = "Подключение к \(host):\(port)…"
+        let w = WiFiTransport()
+        w.connect(host: host, port: port) { [weak self] result in
+            Task { @MainActor in
+                guard let self else { return }
+                switch result {
+                case .success: self.startSession(w, name: "Wi-Fi адаптер")
+                case .failure(let e): self.failConnect(e.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func startSession(_ t: OBDTransport, name: String) {
+        transport = t
+        t.onReceive = { [weak self] s in Task { @MainActor in self?.handleIncoming(s) } }
+        t.onClosed = { [weak self] in Task { @MainActor in self?.handleClosed() } }
+        status = "Инициализация адаптера…"
+        Task {
+            do {
+                try await initialize()
+                isConnected = true
+                isConnecting = false
+                status = "Подключено: \(name)"
+            } catch {
+                failConnect(error.localizedDescription)
+            }
+        }
+    }
+
+    private func failConnect(_ message: String) {
+        let t = transport
+        transport = nil
+        t?.close()
+        isConnecting = false
+        isConnected = false
+        status = message
+        addLog("✗ \(message)")
+    }
+
+    func disconnect() {
+        stopLive()
+        let t = transport
+        transport = nil
+        t?.close()
+        finish(.failure(OBDError.notConnected))
+        isConnected = false
+        isConnecting = false
+        protocolName = ""
+        status = "Не подключено"
+    }
+
+    private func handleClosed() {
+        guard transport != nil else { return }
+        stopLive()
+        transport = nil
+        finish(.failure(OBDError.notConnected))
+        isConnected = false
+        isConnecting = false
+        status = "Соединение с адаптером потеряно"
+    }
+
+    // MARK: Обмен командами
+
+    private func addLog(_ s: String) {
+        log.append(s)
+        if log.count > 150 { log.removeFirst(log.count - 150) }
+    }
+
+    private func command(_ cmd: String, timeout: Double = 5) async throws -> String {
+        guard let transport else { throw OBDError.notConnected }
+        buffer = ""
+        return try await withCheckedThrowingContinuation { cont in
+            waiter = cont
+            addLog("→ \(cmd)")
+            transport.send(cmd + "\r")
+            timeoutTask?.cancel()
+            timeoutTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                if Task.isCancelled { return }
+                self?.finish(.failure(OBDError.timeout))
+            }
+        }
+    }
+
+    private func handleIncoming(_ text: String) {
+        buffer += text
+        if buffer.contains(">") {
+            let resp = buffer.replacingOccurrences(of: ">", with: "")
+            let oneLine = resp.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
+            addLog("← \(oneLine.trimmingCharacters(in: .whitespaces))")
+            finish(.success(resp))
+        }
+    }
+
+    private func finish(_ r: Result<String, Error>) {
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        guard let w = waiter else { return }
+        waiter = nil
+        switch r {
+        case .success(let s): w.resume(returning: s)
+        case .failure(let e): w.resume(throwing: e)
+        }
+    }
+
+    private func exclusive<T>(_ body: () async throws -> T) async throws -> T {
+        while busy { try await Task.sleep(nanoseconds: 50_000_000) }
+        busy = true
+        defer { busy = false }
+        return try await body()
+    }
+
+    // MARK: Разбор ответов
+
+    private func cleanLines(_ raw: String) -> [String] {
+        raw.components(separatedBy: CharacterSet(charactersIn: "\r\n"))
+            .map { $0.replacingOccurrences(of: " ", with: "").uppercased() }
+            .filter { !$0.isEmpty && $0.allSatisfy { $0.isHexDigit || $0 == ":" } }
+    }
+
+    private func bytes(fromHex s: String) -> [UInt8] {
+        var out: [UInt8] = []
+        var idx = s.startIndex
+        while idx < s.endIndex {
+            let next = s.index(idx, offsetBy: 2, limitedBy: s.endIndex) ?? s.endIndex
+            if let b = UInt8(s[idx..<next], radix: 16) { out.append(b) }
+            idx = next
+        }
+        return out
+    }
+
+    /// Превращает ответ адаптера в список «полезных нагрузок» (по одной на ЭБУ).
+    private func payloads(from raw: String) -> [[UInt8]] {
+        let lines = cleanLines(raw)
+        var result: [[UInt8]] = []
+        var multi: String?
+        var i = 0
+        while i < lines.count {
+            let l = lines[i]
+            if let colon = l.firstIndex(of: ":") {
+                if l.hasPrefix("0:"), let m = multi { result.append(bytes(fromHex: m)); multi = nil }
+                multi = (multi ?? "") + String(l[l.index(after: colon)...])
+            } else {
+                if let m = multi { result.append(bytes(fromHex: m)); multi = nil }
+                let nextHasColon = i + 1 < lines.count && lines[i + 1].contains(":")
+                if !(nextHasColon && l.count <= 3) { result.append(bytes(fromHex: l)) }
+            }
+            i += 1
+        }
+        if let m = multi { result.append(bytes(fromHex: m)) }
+        return result
+    }
+
+    private func decodeDTC(_ a: UInt8, _ b: UInt8) -> String {
+        let letters = ["P", "C", "B", "U"]
+        let letter = letters[Int(a >> 6)]
+        let digit = (a >> 4) & 0x03
+        let n1 = a & 0x0F
+        return letter + String(digit) + String(n1, radix: 16, uppercase: true) + String(format: "%02X", b)
+    }
+
+    // MARK: Инициализация
+
+    private func initialize() async throws {
+        _ = try await command("ATZ", timeout: 8)
+        for c in ["ATE0", "ATL0", "ATS0", "ATH0", "ATAT1"] { _ = try await command(c) }
+        _ = try await command("ATSP0")
+
+        let r = try await command("0100", timeout: 20)
+        if payloads(from: r).isEmpty {
+            throw OBDError.message("Адаптер подключён, но автомобиль не отвечает. Включите зажигание (двигатель можно не заводить) и попробуйте снова.")
+        }
+
+        let dpn = try await command("ATDPN")
+        var num = dpn.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+            .replacingOccurrences(of: " ", with: "").uppercased()
+        if num.count == 2, num.hasPrefix("A") { num.removeFirst() }
+        isCAN = ["6", "7", "8", "9"].contains(num)
+
+        if let dp = try? await command("ATDP") {
+            protocolName = dp.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+                .replacingOccurrences(of: "AUTO, ", with: "").trimmingCharacters(in: .whitespaces)
+        }
+        if let v = try? await readVIN() { vin = v }
+    }
+
+    private func readVIN() async throws -> String {
+        let raw = try await command("0902", timeout: 8)
+        var collected: [UInt8] = []
+        for p in payloads(from: raw) where p.count > 3 && p[0] == 0x49 && p[1] == 0x02 {
+            collected += p.dropFirst(3)
+        }
+        let chars = collected.filter { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) }
+        let s = String(decoding: chars, as: UTF8.self)
+        return s.count >= 17 ? String(s.suffix(17)) : ""
+    }
+
+    // MARK: Чтение ошибок
+
+    private func readCodes(mode: UInt8, timeout: Double = 8) async throws -> [String] {
+        let raw = try await command(String(format: "%02X", mode), timeout: timeout)
+        var result: [String] = []
+        for p in payloads(from: raw) where p.first == mode + 0x40 {
+            var data = Array(p.dropFirst())
+            if isCAN, !data.isEmpty { data.removeFirst() } // байт «количество ошибок»
+            var i = 0
+            while i + 1 < data.count {
+                let a = data[i], b = data[i + 1]
+                i += 2
+                if a == 0 && b == 0 { continue }
+                let code = decodeDTC(a, b)
+                if !result.contains(code) { result.append(code) }
+            }
+        }
+        return result
+    }
+
+    func scanCodes() async {
+        guard isConnected else { return }
+        stopLive()
+        isWorking = true
+        lastError = nil
+        infoMessage = nil
+        defer { isWorking = false }
+        do {
+            try await exclusive {
+                let mil = try await command("0101", timeout: 6)
+                var on = false
+                var cnt = 0
+                for p in payloads(from: mil) where p.count >= 3 && p[0] == 0x41 && p[1] == 0x01 {
+                    if p[2] & 0x80 != 0 { on = true }
+                    cnt = max(cnt, Int(p[2] & 0x7F))
+                }
+                milOn = on
+                reportedCount = cnt
+
+                var found: [DTC] = []
+                for c in try await readCodes(mode: 0x03) { found.append(DTC(code: c, kind: .stored)) }
+                for c in (try? await readCodes(mode: 0x07)) ?? [] { found.append(DTC(code: c, kind: .pending)) }
+                for c in (try? await readCodes(mode: 0x0A)) ?? [] { found.append(DTC(code: c, kind: .permanent)) }
+                codes = found
+                hasScanned = true
+            }
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    func clearCodes() async {
+        guard isConnected else { return }
+        stopLive()
+        isWorking = true
+        lastError = nil
+        infoMessage = nil
+        defer { isWorking = false }
+        do {
+            try await exclusive {
+                let r = try await command("04", timeout: 10)
+                if payloads(from: r).contains(where: { $0.first == 0x44 }) {
+                    codes = []
+                    milOn = false
+                    reportedCount = 0
+                    infoMessage = "Ошибки стёрты. Если причина не устранена, они вернутся после поездки."
+                } else {
+                    lastError = "Блок управления не подтвердил стирание. Включите зажигание и заглушите двигатель."
+                }
+            }
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    // MARK: Живые данные
+
+    func startLive() {
+        guard isConnected, !liveRunning else { return }
+        liveRunning = true
+        unsupported = []
+        liveTask = Task { [weak self] in
+            while let self, !Task.isCancelled, self.liveRunning {
+                for pid in LivePID.all where !self.unsupported.contains(pid.pid) {
+                    if Task.isCancelled || !self.liveRunning { break }
+                    do {
+                        try await self.exclusive { try await self.queryPID(pid) }
+                    } catch OBDError.notConnected {
+                        self.liveRunning = false
+                    } catch {
+                        // таймаут — пробуем дальше
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+        }
+    }
+
+    func stopLive() {
+        liveRunning = false
+        liveTask?.cancel()
+        liveTask = nil
+    }
+
+    private func queryPID(_ pid: LivePID) async throws {
+        let raw = try await command(String(format: "01%02X", pid.pid), timeout: 3)
+        if let p = payloads(from: raw).first(where: { $0.count >= 3 && $0[0] == 0x41 && $0[1] == pid.pid }) {
+            if let v = pid.decode(Array(p.dropFirst(2))) { liveValues[pid.pid] = v }
+        } else {
+            unsupported.insert(pid.pid)
+        }
+    }
+
+    // MARK: Отчёт
+
+    var reportText: String {
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        f.timeStyle = .short
+        var s = "Отчёт OBD-II диагностики\n\(f.string(from: Date()))\n"
+        if !vin.isEmpty { s += "VIN: \(vin)\n" }
+        s += "Check Engine: \(milOn ? "включена" : "выключена")\n\n"
+        if codes.isEmpty { s += "Ошибок не найдено.\n" }
+        for c in codes {
+            let i = c.info
+            s += "• \(c.code) (\(c.kind.title)) — \(i.title)\n"
+            s += "  Причины: \(i.causes.joined(separator: "; "))\n"
+            s += "  Что делать: \(i.fixes.joined(separator: "; "))\n\n"
+        }
+        return s
+    }
+}
+
+// MARK: - Оформление (тема, компоненты)
+
+extension Color {
+    init(hex: UInt32) {
+        self.init(.sRGB,
+                  red: Double((hex >> 16) & 0xFF) / 255,
+                  green: Double((hex >> 8) & 0xFF) / 255,
+                  blue: Double(hex & 0xFF) / 255,
+                  opacity: 1)
+    }
+}
+
+enum Theme {
+    static let bg1 = Color(hex: 0x070B16)
+    static let bg2 = Color(hex: 0x101A38)
+    static let accent = Color(hex: 0x38BDF8)
+    static let accent2 = Color(hex: 0x6366F1)
+    static let ok = Color(hex: 0x34D399)
+    static let warn = Color(hex: 0xFBBF24)
+    static let bad = Color(hex: 0xF87171)
+    static let card = Color.white.opacity(0.06)
+    static let stroke = Color.white.opacity(0.10)
+    static let text2 = Color.white.opacity(0.62)
+
+    static var gradient: LinearGradient {
+        LinearGradient(colors: [accent, accent2], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+struct AppBackground: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Theme.bg1, Theme.bg2], startPoint: .top, endPoint: .bottom)
+            Circle().fill(Theme.accent2.opacity(0.35)).frame(width: 320, height: 320)
+                .blur(radius: 90).offset(x: 140, y: -250)
+            Circle().fill(Theme.accent.opacity(0.22)).frame(width: 280, height: 280)
+                .blur(radius: 90).offset(x: -150, y: 300)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+struct CardStyle: ViewModifier {
+    var padding: CGFloat
+    func body(content: Content) -> some View {
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.stroke, lineWidth: 1))
+    }
+}
+
+extension View {
+    func card(padding: CGFloat = 16) -> some View { modifier(CardStyle(padding: padding)) }
+}
+
+struct GlowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline)
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+            .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .shadow(color: Theme.accent.opacity(0.35), radius: 14, y: 6)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
+struct GhostButtonStyle: ButtonStyle {
+    var color: Color = Theme.accent
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(color)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(color.opacity(configuration.isPressed ? 0.18 : 0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(color.opacity(0.35), lineWidth: 1))
+    }
+}
+
+struct ScreenTitle: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.system(size: 34, weight: .bold, design: .rounded))
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 8)
+    }
+}
+
+struct SectionHeader: View {
+    let title: String
+    var subtitle: String? = nil
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title.uppercased()).font(.caption.weight(.bold)).tracking(1.2).foregroundStyle(Theme.text2)
+            if let subtitle {
+                Text(subtitle).font(.caption).foregroundStyle(Theme.text2.opacity(0.8))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+    }
+}
+
+struct Pill: View {
+    let text: String
+    let color: Color
+    var icon: String? = nil
+    var body: some View {
+        HStack(spacing: 6) {
+            if let icon { Image(systemName: icon) }
+            Text(text)
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(color)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(color.opacity(0.15), in: Capsule())
+    }
+}
+
+struct InfoRow: View {
+    let title: String
+    let value: String
+    var body: some View {
+        HStack {
+            Text(title).foregroundStyle(Theme.text2)
+            Spacer()
+            Text(value).foregroundStyle(.white).multilineTextAlignment(.trailing)
+        }
+        .font(.subheadline)
+    }
+}
+
+/// Круговой индикатор с «разрывом» снизу
+struct RingGauge: View {
+    let value: Double       // 0...1
+    let title: String
+    let valueText: String
+    let unit: String
+    var color: Color = Theme.accent
+    var size: CGFloat = 140
+    var lineWidth: CGFloat = 12
+
+    var body: some View {
+        let v = min(max(value, 0), 1)
+        ZStack {
+            Circle()
+                .trim(from: 0.1, to: 0.9)
+                .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(90))
+            Circle()
+                .trim(from: 0.1, to: 0.1 + 0.8 * v)
+                .stroke(LinearGradient(colors: [color.opacity(0.55), color], startPoint: .leading, endPoint: .trailing),
+                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(90))
+                .shadow(color: color.opacity(0.5), radius: 6)
+                .animation(.easeOut(duration: 0.4), value: v)
+            VStack(spacing: 0) {
+                Text(valueText)
+                    .font(.system(size: size * 0.24, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .minimumScaleFactor(0.5)
+                    .lineLimit(1)
+                Text(unit).font(.caption2).foregroundStyle(Theme.text2)
+            }
+            VStack {
+                Spacer()
+                Text(title).font(.caption.weight(.semibold)).foregroundStyle(Theme.text2)
+            }
+            .padding(.bottom, 2)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+struct PulseDot: View {
+    let color: Color
+    @State private var on = false
+    var body: some View {
+        Circle().fill(color).frame(width: 8, height: 8)
+            .opacity(on ? 0.35 : 1)
+            .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { on = true } }
+    }
+}
+
+// MARK: - Интерфейс
+
+// MARK: - Навигация (плавающая панель вкладок)
+
+enum Haptics {
+    static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+    static func warning() { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+}
+
+enum AppTab: String, CaseIterable, Identifiable {
+    case connect, errors, live, service
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .connect: return "Связь"
+        case .errors: return "Ошибки"
+        case .live: return "Датчики"
+        case .service: return "Сервис"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .connect: return "antenna.radiowaves.left.and.right"
+        case .errors: return "exclamationmark.triangle"
+        case .live: return "gauge.with.dots.needle.67percent"
+        case .service: return "wrench.and.screwdriver"
+        }
+    }
+}
+
+struct RootView: View {
+    @State private var tab: AppTab = .connect
+
+    var body: some View {
+        Group {
+            switch tab {
+            case .connect: ConnectView()
+            case .errors: DiagnosticsView()
+            case .live: LiveDataView()
+            case .service: ServiceHomeView()
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            FloatingTabBar(selection: $tab)
+        }
+    }
+}
+
+struct FloatingTabBar: View {
+    @Binding var selection: AppTab
+    @Namespace private var ns
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(AppTab.allCases) { t in
+                Button {
+                    Haptics.tap()
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { selection = t }
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: t.icon)
+                            .font(.system(size: 18, weight: .semibold))
+                            .symbolRenderingMode(.hierarchical)
+                        Text(t.title).font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundStyle(selection == t ? Color.white : Theme.text2)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background {
+                        if selection == t {
+                            Capsule().fill(Theme.gradient).matchedGeometryEffect(id: "pill", in: ns)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Theme.stroke, lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 6)
+    }
+}
+
+// MARK: Вкладка «Подключение»
+
+struct PulseHero: View {
+    let color: Color
+    let icon: String
+    @State private var pulse = false
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(color.opacity(0.35), lineWidth: 2)
+                .frame(width: 150, height: 150)
+                .scaleEffect(pulse ? 1.25 : 0.8)
+                .opacity(pulse ? 0 : 1)
+            Circle().fill(color.opacity(0.14)).frame(width: 112, height: 112)
+            Circle().stroke(color.opacity(0.4), lineWidth: 1).frame(width: 112, height: 112)
+            Image(systemName: icon)
+                .font(.system(size: 44, weight: .medium))
+                .foregroundStyle(color)
+        }
+        .frame(height: 160)
+        .onAppear {
+            withAnimation(.easeOut(duration: 1.8).repeatForever(autoreverses: false)) { pulse = true }
+        }
+    }
+}
+
+struct ConnectView: View {
+    @EnvironmentObject var obd: OBDService
+    @State private var kind: LinkKind = .ble
+    @State private var host = "192.168.0.10"
+    @State private var port = "35000"
+
+    private var statusColor: Color {
+        obd.isConnected ? Theme.ok : (obd.isConnecting ? Theme.accent : Theme.text2)
+    }
+
+    private var hasProblem: Bool {
+        !obd.isConnected && !obd.isConnecting && obd.status != "Не подключено"
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AppBackground()
+                ScrollView {
+                    VStack(spacing: 16) {
+                        hero
+                        kindPicker
+                        if kind == .ble { BLEListView(ble: obd.ble) } else { wifiCard }
+                        if hasProblem { problemCard }
+                        if obd.isConnected { infoCard }
+                        hintCard
+                        logCard
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 30)
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    private var hero: some View {
+        VStack(spacing: 6) {
+            PulseHero(color: statusColor, icon: obd.isConnected ? "car.fill" : "antenna.radiowaves.left.and.right")
+            Text("OBD Сканер")
+                .font(.system(size: 32, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+            Pill(text: obd.isConnected ? obd.status : (obd.isConnecting ? "Подключение…" : "Не подключено"),
+                 color: statusColor,
+                 icon: obd.isConnected ? "checkmark.circle.fill" : (obd.isConnecting ? "arrow.triangle.2.circlepath" : "bolt.slash"))
+        }
+        .padding(.top, 8)
+    }
+
+    private var kindPicker: some View {
+        HStack(spacing: 4) {
+            ForEach(LinkKind.allCases) { k in
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { kind = k }
+                } label: {
+                    Text(k.rawValue)
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .foregroundStyle(kind == k ? Color.white : Theme.text2)
+                        .background(kind == k ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.clear), in: Capsule())
+                }
+            }
+        }
+        .padding(4)
+        .background(Theme.card, in: Capsule())
+        .overlay(Capsule().stroke(Theme.stroke, lineWidth: 1))
+    }
+
+    private var wifiCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Wi-Fi адаптер", subtitle: "Сначала подключите iPhone к сети адаптера в настройках Wi-Fi")
+            TextField("Адрес", text: $host)
+                .keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
+                .padding(12).background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(.white)
+            TextField("Порт", text: $port)
+                .keyboardType(.numberPad)
+                .padding(12).background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(.white)
+            Button {
+                obd.connectWiFi(host: host, port: UInt16(port) ?? 35000)
+            } label: {
+                Label("Подключиться", systemImage: "wifi")
+            }
+            .buttonStyle(GlowButtonStyle())
+            .opacity(obd.isConnecting ? 0.5 : 1)
+            .disabled(obd.isConnecting)
+        }
+        .card()
+    }
+
+    private var problemCard: some View {
+        Label(obd.status, systemImage: "exclamationmark.triangle.fill")
+            .font(.subheadline)
+            .foregroundStyle(Theme.bad)
+            .card()
+    }
+
+    private var infoCard: some View {
+        VStack(spacing: 12) {
+            if !obd.protocolName.isEmpty { InfoRow(title: "Протокол", value: obd.protocolName) }
+            if !obd.vin.isEmpty { InfoRow(title: "VIN", value: obd.vin) }
+            Button(role: .destructive) { obd.disconnect() } label: {
+                Label("Отключиться", systemImage: "xmark.circle")
+            }
+            .buttonStyle(GhostButtonStyle(color: Theme.bad))
+        }
+        .card()
+    }
+
+    private var hintCard: some View {
+        Label {
+            Text(kind == .ble
+                 ? "Вставьте адаптер в разъём OBD-II под рулём, включите зажигание и нажмите «Искать». Нужен адаптер Bluetooth LE (4.0+): обычные Bluetooth ELM327 iPhone не видит."
+                 : "Подключите iPhone к Wi-Fi сети адаптера (например, WIFI_OBDII) и включите зажигание.")
+                .font(.footnote)
+                .foregroundStyle(Theme.text2)
+        } icon: {
+            Image(systemName: "info.circle").foregroundStyle(Theme.accent)
+        }
+        .card()
+    }
+
+    @ViewBuilder private var logCard: some View {
+        if !obd.log.isEmpty {
+            DisclosureGroup {
+                ScrollView {
+                    Text(obd.log.suffix(40).joined(separator: "\n"))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Theme.text2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: 140)
+                .padding(.top, 8)
+            } label: {
+                Label("Журнал обмена", systemImage: "terminal").foregroundStyle(.white)
+            }
+            .tint(Theme.accent)
+            .card()
+        }
+    }
+}
+
+struct BLEListView: View {
+    @ObservedObject var ble: BLETransport
+    @EnvironmentObject var obd: OBDService
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Bluetooth LE адаптеры", subtitle: ble.btMessage)
+            Button {
+                ble.startScan()
+            } label: {
+                HStack(spacing: 10) {
+                    if ble.isScanning { ProgressView().tint(.white) } else { Image(systemName: "magnifyingglass") }
+                    Text(ble.isScanning ? "Идёт поиск…" : "Искать адаптеры")
+                }
+            }
+            .buttonStyle(GlowButtonStyle())
+
+            ForEach(ble.devices) { d in
+                Button {
+                    obd.connectBLE(d)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                            .foregroundStyle(Theme.accent)
+                            .frame(width: 40, height: 40)
+                            .background(Theme.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(d.name).foregroundStyle(.white).font(.subheadline.weight(.semibold))
+                            Text("\(d.rssi) dBm").font(.caption).foregroundStyle(Theme.text2)
+                        }
+                        Spacer()
+                        Image(systemName: "cellularbars", variableValue: min(max(Double(d.rssi + 100) / 60, 0), 1))
+                            .foregroundStyle(Theme.ok)
+                    }
+                    .padding(10)
+                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
+                }
+                .disabled(obd.isConnecting)
+            }
+        }
+        .card()
+    }
+}
+
+// MARK: Вкладка «Ошибки»
+
+struct DiagnosticsView: View {
+    @EnvironmentObject var obd: OBDService
+    @State private var confirmClear = false
+
+    private var worst: Severity? { obd.codes.map { $0.info.severity }.max() }
+
+    private var ringColor: Color {
+        obd.hasScanned ? (worst?.color ?? Theme.ok) : Theme.text2
+    }
+
+    private var ringValue: Double {
+        guard obd.hasScanned else { return 0 }
+        if obd.codes.isEmpty { return 1 }
+        var penalty = 0.0
+        for c in obd.codes {
+            switch c.info.severity {
+            case .critical: penalty += 0.35
+            case .warning: penalty += 0.2
+            case .info: penalty += 0.08
+            }
+        }
+        return max(0.08, 1 - penalty)
+    }
+
+    private var canScan: Bool { obd.isConnected && !obd.isWorking }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AppBackground()
+                ScrollView {
+                    VStack(spacing: 16) {
+                        ScreenTitle(text: "Диагностика")
+                        healthCard
+                        scanButton
+                        messages
+                        if obd.hasScanned { results }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 30)
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .confirmationDialog("Стереть коды неисправностей?", isPresented: $confirmClear, titleVisibility: .visible) {
+                Button("Стереть", role: .destructive) { Task { await obd.clearCodes() } }
+                Button("Отмена", role: .cancel) {}
+            } message: {
+                Text("Вместе с кодами сотрутся данные «стоп-кадра». Сначала сохраните отчёт. Зажигание включено, двигатель заглушен.")
+            }
+        }
+    }
+
+    private var healthCard: some View {
+        HStack(spacing: 18) {
+            ZStack {
+                RingGauge(value: ringValue, title: "", valueText: "", unit: "", color: ringColor, size: 110, lineWidth: 11)
+                if !obd.hasScanned {
+                    Image(systemName: "questionmark").font(.title.bold()).foregroundStyle(Theme.text2)
+                } else if obd.codes.isEmpty {
+                    Image(systemName: "checkmark").font(.title.bold()).foregroundStyle(Theme.ok)
+                } else {
+                    Text("\(obd.codes.count)")
+                        .font(.system(size: 36, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(!obd.hasScanned ? "Готов к диагностике"
+                     : (obd.codes.isEmpty ? "Ошибок не найдено" : "Найдено ошибок: \(obd.codes.count)"))
+                    .font(.headline).foregroundStyle(.white)
+                Text(!obd.hasScanned ? "Подключитесь к адаптеру и нажмите «Считать ошибки»"
+                     : (worst?.title ?? "Всё в порядке"))
+                    .font(.footnote).foregroundStyle(Theme.text2)
+                if obd.hasScanned {
+                    Pill(text: obd.milOn ? "Check Engine горит" : "Check Engine не горит",
+                         color: obd.milOn ? Theme.warn : Theme.ok,
+                         icon: obd.milOn ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .card()
+    }
+
+    private var scanButton: some View {
+        VStack(spacing: 8) {
+            Button {
+                Task { await obd.scanCodes() }
+            } label: {
+                HStack(spacing: 10) {
+                    if obd.isWorking { ProgressView().tint(.white) } else { Image(systemName: "stethoscope") }
+                    Text(obd.isWorking ? "Идёт диагностика…" : "Считать ошибки")
+                }
+            }
+            .buttonStyle(GlowButtonStyle())
+            .opacity(canScan ? 1 : 0.5)
+            .disabled(!canScan)
+            if !obd.isConnected {
+                Text("Сначала подключитесь к адаптеру на вкладке «Подключение»")
+                    .font(.footnote).foregroundStyle(Theme.text2)
+            }
+        }
+    }
+
+    @ViewBuilder private var messages: some View {
+        if let e = obd.lastError {
+            Label(e, systemImage: "exclamationmark.triangle.fill")
+                .font(.subheadline).foregroundStyle(Theme.bad).card()
+        }
+        if let m = obd.infoMessage {
+            Label(m, systemImage: "checkmark.circle.fill")
+                .font(.subheadline).foregroundStyle(Theme.ok).card()
+        }
+    }
+
+    private var results: some View {
+        VStack(spacing: 12) {
+            ForEach(DTCKind.allCases) { kind in
+                let items = obd.codes.filter { $0.kind == kind }
+                SectionHeader(title: kind.title, subtitle: kind.hint)
+                if items.isEmpty {
+                    Label("Нет", systemImage: "checkmark.circle")
+                        .font(.subheadline).foregroundStyle(Theme.text2).card(padding: 14)
+                } else {
+                    ForEach(items) { dtc in
+                        NavigationLink { DTCDetailView(dtc: dtc) } label: { DTCCard(dtc: dtc) }
+                            .buttonStyle(.plain)
+                    }
+                }
+            }
+            SectionHeader(title: "Действия")
+            ShareLink(item: obd.reportText) {
+                Label("Поделиться отчётом", systemImage: "square.and.arrow.up")
+            }
+            .buttonStyle(GhostButtonStyle())
+            Button { confirmClear = true } label: {
+                Label("Стереть ошибки и сбросить Check Engine", systemImage: "trash")
+            }
+            .buttonStyle(GhostButtonStyle(color: Theme.bad))
+            .opacity(obd.isWorking ? 0.5 : 1)
+            .disabled(obd.isWorking)
+        }
+    }
+}
+
+struct DTCCard: View {
+    let dtc: DTC
+    var body: some View {
+        let info = dtc.info
+        HStack(spacing: 14) {
+            Image(systemName: info.severity.icon)
+                .font(.title3)
+                .foregroundStyle(info.severity.color)
+                .frame(width: 46, height: 46)
+                .background(info.severity.color.opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(dtc.code)
+                    .font(.system(.title3, design: .monospaced).weight(.bold))
+                    .foregroundStyle(.white)
+                Text(info.title)
+                    .font(.footnote).foregroundStyle(Theme.text2)
+                    .lineLimit(2).multilineTextAlignment(.leading)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
+        }
+        .card(padding: 12)
+    }
+}
+
+struct DTCDetailView: View {
+    let dtc: DTC
+
+    private var searchURL: URL? {
+        var c = URLComponents(string: "https://www.google.com/search")
+        c?.queryItems = [URLQueryItem(name: "q", value: "\(dtc.code) код ошибки причины ремонт")]
+        return c?.url
+    }
+
+    var body: some View {
+        let info = dtc.info
+        ZStack {
+            AppBackground()
+            ScrollView {
+                VStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(dtc.code)
+                            .font(.system(size: 48, weight: .bold, design: .monospaced))
+                            .foregroundStyle(info.severity.color)
+                        Text(info.title).font(.title3.weight(.semibold)).foregroundStyle(.white)
+                        Pill(text: info.severity.title, color: info.severity.color, icon: info.severity.icon)
+                    }
+                    .card(padding: 20)
+
+                    SectionHeader(title: "Возможные причины")
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(Array(info.causes.enumerated()), id: \.offset) { _, c in
+                            HStack(alignment: .top, spacing: 12) {
+                                Image(systemName: "circle.fill").font(.system(size: 7))
+                                    .foregroundStyle(info.severity.color).padding(.top, 7)
+                                Text(c).foregroundStyle(.white.opacity(0.92)).font(.subheadline)
+                            }
+                        }
+                    }
+                    .card()
+
+                    SectionHeader(title: "Как исправить", subtitle: "Действуйте по порядку")
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(Array(info.fixes.enumerated()), id: \.offset) { i, f in
+                            HStack(alignment: .top, spacing: 12) {
+                                Text("\(i + 1)")
+                                    .font(.footnote.bold()).foregroundStyle(.white)
+                                    .frame(width: 26, height: 26)
+                                    .background(Theme.gradient, in: Circle())
+                                Text(f).foregroundStyle(.white.opacity(0.92)).font(.subheadline)
+                            }
+                        }
+                    }
+                    .card()
+
+                    if let url = searchURL {
+                        Link(destination: url) {
+                            Label("Найти подробности для своей марки", systemImage: "safari")
+                        }
+                        .buttonStyle(GlowButtonStyle())
+                    }
+                    Text("Рекомендации общие. Точные значения и порядок проверки смотрите в руководстве по ремонту вашей модели. Если сомневаетесь — обратитесь в сервис.")
+                        .font(.footnote).foregroundStyle(Theme.text2).padding(.horizontal, 4)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+            }
+        }
+        .navigationTitle(dtc.code)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+    }
+}
+
+// MARK: Вкладка «Датчики»
+
+extension LivePID {
+    var range: ClosedRange<Double> {
+        switch pid {
+        case 0x0C: return 0...7000
+        case 0x0D: return 0...220
+        case 0x05: return -40...130
+        case 0x5C: return -40...150
+        case 0x0F: return -40...80
+        case 0x04, 0x11, 0x2F: return 0...100
+        case 0x0B: return 0...255
+        case 0x10: return 0...150
+        case 0x06, 0x07: return -25...25
+        case 0x42: return 9...16
+        default: return 0...100
+        }
+    }
+
+    func text(_ v: Double?) -> String {
+        guard let v else { return "—" }
+        return String(format: "%.\(decimals)f", v)
+    }
+
+    func norm(_ v: Double?) -> Double {
+        guard let v else { return 0 }
+        let r = range
+        return min(max((v - r.lowerBound) / (r.upperBound - r.lowerBound), 0), 1)
+    }
+
+    func tint(_ v: Double?) -> Color {
+        guard let v else { return Theme.text2 }
+        switch pid {
+        case 0x05, 0x5C: return v > 110 ? Theme.bad : (v > 100 ? Theme.warn : Theme.accent)
+        case 0x42: return v < 12 || v > 15 ? Theme.warn : Theme.ok
+        case 0x06, 0x07: return abs(v) > 15 ? Theme.warn : Theme.ok
+        case 0x2F: return v < 10 ? Theme.warn : Theme.accent
+        default: return Theme.accent
+        }
+    }
+}
+
+struct LiveTile: View {
+    let pid: LivePID
+    let value: Double?
+
+    var body: some View {
+        let c = pid.tint(value)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: pid.icon).font(.footnote).foregroundStyle(c)
+                    .frame(width: 28, height: 28)
+                    .background(c.opacity(0.16), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                Text(pid.name).font(.caption).foregroundStyle(Theme.text2).lineLimit(2)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(pid.text(value))
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white).minimumScaleFactor(0.6).lineLimit(1)
+                Text(pid.unit).font(.caption).foregroundStyle(Theme.text2)
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.08))
+                    Capsule().fill(c).frame(width: g.size.width * pid.norm(value))
+                        .animation(.easeOut(duration: 0.4), value: pid.norm(value))
+                }
+            }
+            .frame(height: 5)
+        }
+        .card(padding: 12)
+    }
+}
+
+struct LiveDataView: View {
+    @EnvironmentObject var obd: OBDService
+
+    private let big: [UInt8] = [0x0C, 0x0D]
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AppBackground()
+                ScrollView {
+                    VStack(spacing: 16) {
+                        HStack {
+                            ScreenTitle(text: "Датчики")
+                            if obd.liveRunning {
+                                HStack(spacing: 6) {
+                                    PulseDot(color: Theme.bad)
+                                    Text("LIVE").font(.caption.weight(.bold)).foregroundStyle(Theme.bad)
+                                }
+                            }
+                        }
+
+                        HStack(spacing: 12) {
+                            ForEach(LivePID.all.filter { big.contains($0.pid) }) { p in
+                                let v = obd.liveValues[p.pid]
+                                RingGauge(value: p.norm(v), title: p.name, valueText: p.text(v), unit: p.unit,
+                                          color: p.pid == 0x0C ? Theme.accent : Theme.accent2)
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
+                        .card()
+
+                        Button {
+                            obd.liveRunning ? obd.stopLive() : obd.startLive()
+                        } label: {
+                            Label(obd.liveRunning ? "Остановить" : "Запустить мониторинг",
+                                  systemImage: obd.liveRunning ? "stop.fill" : "play.fill")
+                        }
+                        .buttonStyle(GlowButtonStyle())
+                        .opacity(obd.isConnected ? 1 : 0.5)
+                        .disabled(!obd.isConnected)
+
+                        if !obd.isConnected {
+                            Text("Сначала подключитесь к адаптеру")
+                                .font(.footnote).foregroundStyle(Theme.text2)
+                        }
+
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
+                            ForEach(LivePID.all.filter { !big.contains($0.pid) }) { p in
+                                LiveTile(pid: p, value: obd.liveValues[p.pid])
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 30)
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .onDisappear { obd.stopLive() }
+        }
+    }
+}
+
+// MARK: - Сервис: модели
+
+/// Профиль «скрытой функции»: один бит/биты в блоке данных (DID) конкретного блока управления.
+/// Значения нужно брать из проверенной документации для вашей модели и года выпуска.
+struct FunctionProfile: Codable, Identifiable {
+    var name: String
+    var note: String
+    var requestID: String      // например "7E0"
+    var responseID: String     // например "7E8"
+    var did: String            // HEX, 4 символа, например "0600"
+    var byteIndex: Int         // номер байта, начиная с 0
+    var mask: String           // HEX маска бита, например "01"
+    var bitSetMeansOn: Bool    // true: бит = 1 значит «включено»
+    var id: String { "\(requestID)-\(did)-\(byteIndex)-\(mask)-\(name)" }
+}
+
+/// Профиль процедуры (калибровка/адаптация) через UDS RoutineControl (0x31)
+struct RoutineProfile: Codable, Identifiable {
+    var name: String
+    var note: String
+    var requestID: String
+    var responseID: String
+    var routineID: String      // HEX, 4 символа
+    var option: String         // HEX-параметры, можно пусто
+    var extendedSession: Bool
+    var steps: [String]        // подсказки, что сделать перед запуском
+    var id: String { "\(requestID)-\(routineID)-\(name)" }
+}
+
+struct CodingBackup: Codable, Identifiable {
+    var id = UUID()
+    var date: Date
+    var profileName: String
+    var requestID: String
+    var responseID: String
+    var did: String
+    var originalHex: String
+    var newHex: String
+}
+
+struct ProfilePack: Codable {
+    var functions: [FunctionProfile]?
+    var routines: [RoutineProfile]?
+}
+
+struct InfoItem: Identifiable {
+    let id = UUID()
+    let title: String
+    let value: String
+}
+
+struct ECUAddress: Identifiable, Hashable {
+    let request: String
+    let response: String
+    var id: String { request }
+}
+
+struct ReadyItem: Identifiable {
+    let id = UUID()
+    let name: String
+    let ready: Bool
+}
+
+struct Readiness {
+    var milOn: Bool
+    var diesel: Bool
+    var items: [ReadyItem]
+}
+
+// MARK: - Сервис: UDS поверх ELM327
+
+extension OBDService {
+    func nrcText(_ code: UInt8) -> String {
+        switch code {
+        case 0x10: return "общий отказ"
+        case 0x11: return "служба не поддерживается"
+        case 0x12: return "подфункция не поддерживается"
+        case 0x13: return "неверная длина запроса"
+        case 0x14: return "слишком длинный ответ"
+        case 0x21: return "блок занят, повторите"
+        case 0x22: return "условия не выполнены (зажигание, двигатель, скорость, напряжение)"
+        case 0x24: return "неверная последовательность запросов"
+        case 0x31: return "адрес или значение вне допустимого диапазона"
+        case 0x33: return "доступ закрыт: нужна разблокировка (Security Access). Приложение не содержит обхода защиты производителя"
+        case 0x35: return "неверный ключ доступа"
+        case 0x36: return "превышено число попыток доступа"
+        case 0x37: return "подождите перед новой попыткой"
+        case 0x70: return "загрузка/выгрузка не принята"
+        case 0x72: return "ошибка программирования"
+        case 0x78: return "блок обрабатывает запрос"
+        case 0x7E: return "не поддерживается в текущей сессии"
+        case 0x7F: return "служба не поддерживается в текущей сессии"
+        default: return "причина не указана"
+        }
+    }
+
+    /// Выполняет набор запросов к конкретному блоку, затем возвращает адаптер в обычный режим.
+    func withECU<T>(request: String, response: String, _ body: () async throws -> T) async throws -> T {
+        guard isConnected else { throw OBDError.notConnected }
+        guard isCAN else {
+            throw OBDError.message("Эти функции работают только по шине CAN (UDS). У вашего автомобиля другой протокол.")
+        }
+        stopLive()
+        return try await exclusive { () async throws -> T in
+            _ = try await command("ATSH\(request)")
+            _ = try await command("ATCRA\(response)")
+            do {
+                let result = try await body()
+                await restoreOBDHeaders()
+                return result
+            } catch {
+                await restoreOBDHeaders()
+                throw error
+            }
+        }
+    }
+
+    private func restoreOBDHeaders() async {
+        _ = try? await command("ATSH7DF")
+        _ = try? await command("ATCRA")
+    }
+
+    func udsRequest(_ req: [UInt8], timeout: Double = 4) async throws -> [UInt8] {
+        let hex = req.map { String(format: "%02X", $0) }.joined()
+        var attempts = 0
+        while true {
+            let raw = try await command(hex, timeout: timeout)
+            guard let p = payloads(from: raw).first(where: { !$0.isEmpty }) else {
+                if req.count > 7 {
+                    throw OBDError.message("Адаптер не смог отправить длинный запрос. Обычный ELM327 отправляет только короткие кадры; для длинных нужен адаптер на чипе STN (например, OBDLink).")
+                }
+                throw OBDError.message("Блок не ответил. Проверьте адрес блока, зажигание и поддержку UDS.")
+            }
+            if p[0] == 0x7F, p.count >= 3 {
+                if (p[2] == 0x78 || p[2] == 0x21) && attempts < 4 {
+                    attempts += 1
+                    try await Task.sleep(nanoseconds: 400_000_000)
+                    continue
+                }
+                throw OBDError.message("Блок отклонил запрос: \(nrcText(p[2])) (код 0x\(String(format: "%02X", p[2])))")
+            }
+            guard p[0] == req[0] &+ 0x40 else {
+                throw OBDError.message("Неожиданный ответ блока: \(p.prefix(6).map { String(format: "%02X", $0) }.joined(separator: " "))")
+            }
+            return p
+        }
+    }
+
+    func readDID(_ did: UInt16) async throws -> [UInt8] {
+        let p = try await udsRequest([0x22, UInt8(did >> 8), UInt8(did & 0xFF)])
+        return Array(p.dropFirst(3))
+    }
+
+    func writeDID(_ did: UInt16, _ data: [UInt8]) async throws {
+        _ = try await udsRequest([0x2E, UInt8(did >> 8), UInt8(did & 0xFF)] + data, timeout: 8)
+    }
+
+    func readMemory(address: UInt32, size: Int, addrBytes: Int) async throws -> [UInt8] {
+        let n = min(max(addrBytes, 2), 4)
+        let alfid = UInt8((1 << 4) | n)   // 1 байт размера, n байт адреса
+        var req: [UInt8] = [0x23, alfid]
+        for i in stride(from: n - 1, through: 0, by: -1) { req.append(UInt8((address >> UInt32(8 * i)) & 0xFF)) }
+        req.append(UInt8(min(max(size, 1), 255)))
+        let p = try await udsRequest(req, timeout: 6)
+        return Array(p.dropFirst(1))
+    }
+
+    func probeECU(_ req: Int) async -> Bool {
+        do {
+            return try await withECU(request: String(format: "%X", req), response: String(format: "%X", req + 8)) { () async throws -> Bool in
+                let raw = try await command("3E00", timeout: 1.5)
+                return !payloads(from: raw).isEmpty
+            }
+        } catch {
+            return false
+        }
+    }
+
+    func readVoltage() async -> Double? {
+        guard isConnected else { return nil }
+        let raw = try? await exclusive { () async throws -> String in try await command("0142", timeout: 3) }
+        guard let raw,
+              let p = payloads(from: raw).first(where: { $0.count >= 4 && $0[0] == 0x41 && $0[1] == 0x42 }) else { return nil }
+        return (Double(p[2]) * 256 + Double(p[3])) / 1000
+    }
+
+    func readReadiness() async throws -> Readiness {
+        guard isConnected else { throw OBDError.notConnected }
+        return try await exclusive { () async throws -> Readiness in
+            let raw = try await command("0101", timeout: 6)
+            guard let p = payloads(from: raw).first(where: { $0.count >= 6 && $0[0] == 0x41 && $0[1] == 0x01 }) else {
+                throw OBDError.message("Блок не вернул статус мониторов.")
+            }
+            let a = p[2], b = p[3], c = p[4], d = p[5]
+            let diesel = b & 0x08 != 0
+            var items: [ReadyItem] = []
+            func add(_ name: String, _ supported: Bool, _ incomplete: Bool) {
+                if supported { items.append(ReadyItem(name: name, ready: !incomplete)) }
+            }
+            add("Пропуски зажигания", b & 0x01 != 0, b & 0x10 != 0)
+            add("Топливная система", b & 0x02 != 0, b & 0x20 != 0)
+            add("Компоненты двигателя", b & 0x04 != 0, b & 0x40 != 0)
+            let petrol: [String?] = ["Катализатор", "Подогрев катализатора", "Система паров топлива (EVAP)", "Вторичный воздух",
+                                     "Кондиционер (хладагент)", "Кислородный датчик", "Подогрев кислородного датчика", "EGR / VVT"]
+            let diesels: [String?] = ["Катализатор NMHC", "Катализатор NOx / SCR", nil, "Давление наддува", nil,
+                                      "Датчик выхлопных газов", "Сажевый фильтр (PM)", "EGR / VVT"]
+            let names = diesel ? diesels : petrol
+            for bit in 0..<8 {
+                if let n = names[bit] { add(n, c & UInt8(1 << bit) != 0, d & UInt8(1 << bit) != 0) }
+            }
+            return Readiness(milOn: a & 0x80 != 0, diesel: diesel, items: items)
+        }
+    }
+
+    func readCalibrationInfo() async throws -> [InfoItem] {
+        guard isConnected else { throw OBDError.notConnected }
+        return try await exclusive { () async throws -> [InfoItem] in
+            var out: [InfoItem] = []
+            let list: [(UInt8, String, Bool)] = [(0x04, "ID калибровки (прошивки)", true),
+                                                 (0x06, "Контрольная сумма калибровки (CVN)", false),
+                                                 (0x0A, "Имя блока управления", true)]
+            for (pid, title, ascii) in list {
+                guard let raw = try? await command(String(format: "09%02X", pid), timeout: 6) else { continue }
+                for p in payloads(from: raw) where p.count > 3 && p[0] == 0x49 && p[1] == pid {
+                    let data = Array(p.dropFirst(3))
+                    if ascii {
+                        let step = pid == 0x04 ? 16 : data.count
+                        var i = 0
+                        while i < data.count {
+                            let part = data[i..<min(i + step, data.count)].filter { $0 >= 0x20 && $0 < 0x7F }
+                            let s = String(decoding: part, as: UTF8.self).trimmingCharacters(in: .whitespaces)
+                            if !s.isEmpty { out.append(InfoItem(title: title, value: s)) }
+                            i += step
+                        }
+                    } else {
+                        out.append(InfoItem(title: title, value: data.map { String(format: "%02X", $0) }.joined(separator: " ")))
+                    }
+                }
+            }
+            return out
+        }
+    }
+}
+
+// MARK: - Сервис: хранилище профилей и операции
+
+let profileTemplateJSON = """
+{
+  "functions": [
+    {
+      "name": "Название функции",
+      "note": "Что делает и для какой модели (из вашей документации)",
+      "requestID": "7E0",
+      "responseID": "7E8",
+      "did": "0000",
+      "byteIndex": 0,
+      "mask": "01",
+      "bitSetMeansOn": true
+    }
+  ],
+  "routines": [
+    {
+      "name": "Название процедуры",
+      "note": "Условия запуска",
+      "requestID": "7E0",
+      "responseID": "7E8",
+      "routineID": "0000",
+      "option": "",
+      "extendedSession": true,
+      "steps": ["Шаг 1", "Шаг 2"]
+    }
+  ]
+}
+"""
+
+@MainActor
+final class ServiceKit: ObservableObject {
+    @Published var functions: [FunctionProfile] = [] { didSet { save(functions, "sk.functions") } }
+    @Published var routines: [RoutineProfile] = [] { didSet { save(routines, "sk.routines") } }
+    @Published var backups: [CodingBackup] = [] { didSet { save(backups, "sk.backups") } }
+    @Published var functionStates: [String: Bool] = [:]
+
+    @Published var busyText: String?
+    @Published var message: String?
+    @Published var error: String?
+
+    @Published var calibItems: [InfoItem] = []
+    @Published var foundECUs: [ECUAddress] = []
+    @Published var ecuInfo: [InfoItem] = []
+
+    @Published var dumpProgress = 0.0
+    @Published var dumpBytes = 0
+    @Published var dumpURL: URL?
+    private var cancelFlag = false
+
+    init() {
+        functions = load("sk.functions") ?? []
+        routines = load("sk.routines") ?? []
+        backups = load("sk.backups") ?? []
+    }
+
+    private func save<T: Encodable>(_ value: T, _ key: String) {
+        if let d = try? JSONEncoder().encode(value) { UserDefaults.standard.set(d, forKey: key) }
+    }
+
+    private func load<T: Decodable>(_ key: String) -> T? {
+        guard let d = UserDefaults.standard.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: d)
+    }
+
+    func clearStatus() { error = nil; message = nil }
+
+    private func run(_ title: String, _ work: () async throws -> String?) async {
+        busyText = title
+        error = nil
+        message = nil
+        defer { busyText = nil }
+        do {
+            message = try await work()
+            Haptics.success()
+        } catch {
+            self.error = error.localizedDescription
+            Haptics.warning()
+        }
+    }
+
+    // Разбор полей
+    private func addr(_ s: String) -> String? {
+        let t = s.trimmingCharacters(in: .whitespaces).uppercased()
+        guard (1...3).contains(t.count), let v = Int(t, radix: 16), v <= 0x7FF else { return nil }
+        return t
+    }
+
+    private func parse(_ req: String, _ resp: String, _ id: String, _ mask: String = "01") throws -> (String, String, UInt16, UInt8) {
+        guard let r = addr(req), let s = addr(resp),
+              let d = UInt16(id.trimmingCharacters(in: .whitespaces), radix: 16),
+              let m = UInt8(mask.trimmingCharacters(in: .whitespaces), radix: 16), m != 0 else {
+            throw OBDError.message("Проверьте поля профиля: адреса блока (например, 7E0 и 7E8), идентификатор (HEX, до 4 символов) и маска (HEX, не 00).")
+        }
+        return (r, s, d, m)
+    }
+
+    private func hex(_ b: [UInt8]) -> String { b.map { String(format: "%02X", $0) }.joined(separator: " ") }
+
+    static func text(_ d: [UInt8]) -> String {
+        let printable = d.allSatisfy { $0 >= 0x20 && $0 < 0x7F }
+        if printable && !d.isEmpty { return String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespaces) }
+        return d.map { String(format: "%02X", $0) }.joined(separator: " ")
+    }
+
+    private func checkVoltage(_ obd: OBDService) async throws {
+        if let v = await obd.readVoltage(), v < 12.0 {
+            throw OBDError.message(String(format: "Напряжение бортсети %.1f В — слишком низкое. Подключите зарядное устройство и повторите.", v))
+        }
+    }
+
+    // Импорт
+    func importPack(_ text: String) throws -> String {
+        guard let data = text.data(using: .utf8),
+              let pack = try? JSONDecoder().decode(ProfilePack.self, from: data) else {
+            throw OBDError.message("Не удалось разобрать JSON. Скопируйте шаблон и проверьте формат.")
+        }
+        var nf = 0, nr = 0
+        for f in pack.functions ?? [] where !functions.contains(where: { $0.id == f.id }) { functions.append(f); nf += 1 }
+        for r in pack.routines ?? [] where !routines.contains(where: { $0.id == r.id }) { routines.append(r); nr += 1 }
+        return "Добавлено: функций — \(nf), процедур — \(nr)"
+    }
+
+    // Готовность, версии, блоки
+    func loadCalibration(obd: OBDService) async {
+        await run("Чтение идентификаторов…") {
+            self.calibItems = try await obd.readCalibrationInfo()
+            return self.calibItems.isEmpty ? "Блок не сообщил идентификаторы калибровки." : nil
+        }
+    }
+
+    func scanECUs(obd: OBDService) async {
+        foundECUs = []
+        await run("Поиск блоков…") {
+            var found: [ECUAddress] = []
+            for i in 0...7 {
+                self.busyText = "Поиск блоков… \(i + 1)/8"
+                if await obd.probeECU(0x7E0 + i) {
+                    found.append(ECUAddress(request: String(format: "%X", 0x7E0 + i), response: String(format: "%X", 0x7E8 + i)))
+                }
+            }
+            self.foundECUs = found
+            return found.isEmpty
+                ? "На адресах 7E0–7E7 блоки не ответили на UDS. Укажите адрес вручную."
+                : "Найдено блоков: \(found.count)"
+        }
+    }
+
+    func readECUInfo(request: String, response: String, obd: OBDService) async {
+        ecuInfo = []
+        await run("Чтение идентификаторов блока…") {
+            guard let r = self.addr(request), let s = self.addr(response) else {
+                throw OBDError.message("Неверный адрес блока.")
+            }
+            let dids: [(UInt16, String)] = [
+                (0xF190, "VIN"), (0xF187, "Номер детали (производитель)"), (0xF188, "Номер ПО блока"),
+                (0xF189, "Версия ПО блока"), (0xF18A, "Поставщик"), (0xF18C, "Серийный номер"),
+                (0xF191, "Номер железа (HW)"), (0xF194, "Номер ПО поставщика"), (0xF195, "Версия ПО поставщика"),
+                (0xF18B, "Дата производства")]
+            var items: [InfoItem] = []
+            try await obd.withECU(request: r, response: s) { () async throws -> Void in
+                _ = try? await obd.udsRequest([0x10, 0x03])
+                for (did, title) in dids {
+                    if let d = try? await obd.readDID(did), !d.isEmpty {
+                        items.append(InfoItem(title: title, value: ServiceKit.text(d)))
+                    }
+                }
+            }
+            self.ecuInfo = items
+            return items.isEmpty ? "Блок не отдал стандартные идентификаторы (многие блоки закрывают их)." : nil
+        }
+    }
+
+    // Скрытые функции
+    func readFunction(_ p: FunctionProfile, obd: OBDService) async {
+        await run("Чтение состояния…") {
+            let (rid, resp, did, mask) = try self.parse(p.requestID, p.responseID, p.did, p.mask)
+            let value: [UInt8] = try await obd.withECU(request: rid, response: resp) { () async throws -> [UInt8] in
+                _ = try? await obd.udsRequest([0x10, 0x03])
+                return try await obd.readDID(did)
+            }
+            guard p.byteIndex >= 0, p.byteIndex < value.count else {
+                throw OBDError.message("В блоке данных \(value.count) байт, а в профиле указан байт №\(p.byteIndex). Профиль не подходит этому автомобилю.")
+            }
+            let bitsSet = (value[p.byteIndex] & mask) == mask
+            let on = bitsSet == p.bitSetMeansOn
+            self.functionStates[p.id] = on
+            return on ? "Сейчас: включено" : "Сейчас: выключено"
+        }
+    }
+
+    func setFunction(_ p: FunctionProfile, enable: Bool, obd: OBDService) async {
+        await run("Запись настройки…") {
+            let (rid, resp, did, mask) = try self.parse(p.requestID, p.responseID, p.did, p.mask)
+            try await self.checkVoltage(obd)
+            return try await obd.withECU(request: rid, response: resp) { () async throws -> String in
+                _ = try await obd.udsRequest([0x10, 0x03])
+                let original = try await obd.readDID(did)
+                guard p.byteIndex >= 0, p.byteIndex < original.count else {
+                    throw OBDError.message("В блоке данных \(original.count) байт, а в профиле указан байт №\(p.byteIndex). Профиль не подходит этому автомобилю.")
+                }
+                var new = original
+                if enable == p.bitSetMeansOn { new[p.byteIndex] |= mask } else { new[p.byteIndex] &= ~mask }
+                if new == original { return "Функция уже в нужном состоянии, запись не потребовалась." }
+
+                // Сначала резервная копия исходного значения
+                self.backups.insert(CodingBackup(date: Date(), profileName: p.name, requestID: rid, responseID: resp,
+                                                 did: p.did, originalHex: self.hex(original), newHex: self.hex(new)), at: 0)
+
+                try await obd.writeDID(did, new)
+                let check = try await obd.readDID(did)
+                guard check == new else {
+                    throw OBDError.message("Запись выполнена, но проверка не совпала. Восстановите значение из резервной копии (раздел «Резервные копии»).")
+                }
+                self.functionStates[p.id] = enable
+                return "Готово. Выключите зажигание на 1–2 минуты, затем включите — блок применит настройку."
+            }
+        }
+    }
+
+    func rollback(_ b: CodingBackup, obd: OBDService) async {
+        await run("Восстановление значения…") {
+            let (rid, resp, did, _) = try self.parse(b.requestID, b.responseID, b.did)
+            let data = b.originalHex.split(separator: " ").compactMap { UInt8($0, radix: 16) }
+            guard !data.isEmpty else { throw OBDError.message("Резервная копия повреждена.") }
+            try await self.checkVoltage(obd)
+            return try await obd.withECU(request: rid, response: resp) { () async throws -> String in
+                _ = try await obd.udsRequest([0x10, 0x03])
+                try await obd.writeDID(did, data)
+                let check = try await obd.readDID(did)
+                guard check == data else { throw OBDError.message("Значение записано, но проверка не совпала.") }
+                return "Исходное значение восстановлено. Выключите зажигание на 1–2 минуты."
+            }
+        }
+    }
+
+    // Калибровки и адаптации
+    func runRoutine(_ r: RoutineProfile, obd: OBDService) async {
+        await run("Выполнение процедуры…") {
+            let (rid, resp, id, _) = try self.parse(r.requestID, r.responseID, r.routineID)
+            let opt = r.option.split(separator: " ").compactMap { UInt8($0, radix: 16) }
+            try await self.checkVoltage(obd)
+            return try await obd.withECU(request: rid, response: resp) { () async throws -> String in
+                if r.extendedSession { _ = try await obd.udsRequest([0x10, 0x03]) }
+                let p = try await obd.udsRequest([0x31, 0x01, UInt8(id >> 8), UInt8(id & 0xFF)] + opt, timeout: 20)
+                return "Блок подтвердил запуск. Ответ: \(self.hex(Array(p.prefix(12))))"
+            }
+        }
+    }
+
+    // Чтение памяти блока
+    func cancelDump() { cancelFlag = true }
+
+    func dump(request: String, response: String, start: UInt32, length: Int, chunk: Int, addrBytes: Int, obd: OBDService) async {
+        cancelFlag = false
+        dumpProgress = 0
+        dumpBytes = 0
+        dumpURL = nil
+        await run("Чтение памяти блока…") {
+            guard let rid = self.addr(request), let resp = self.addr(response) else {
+                throw OBDError.message("Неверный адрес блока.")
+            }
+            try await self.checkVoltage(obd)
+            let total = min(max(length, 1), 1_048_576)
+            var data = Data()
+            try await obd.withECU(request: rid, response: resp) { () async throws -> Void in
+                _ = try? await obd.udsRequest([0x10, 0x03])
+                var offset = 0
+                var n = 0
+                while offset < total {
+                    if self.cancelFlag { break }
+                    let size = min(chunk, total - offset)
+                    let addr = UInt32(truncatingIfNeeded: UInt64(start) + UInt64(offset))
+                    let bytes = try await obd.readMemory(address: addr, size: size, addrBytes: addrBytes)
+                    if bytes.isEmpty { throw OBDError.message("Блок вернул пустые данные по адресу 0x\(String(format: "%X", addr)).") }
+                    data.append(contentsOf: bytes)
+                    offset += bytes.count
+                    n += 1
+                    self.dumpBytes = data.count
+                    self.dumpProgress = min(Double(offset) / Double(total), 1)
+                    if n % 20 == 0 { _ = try? await obd.udsRequest([0x3E, 0x00], timeout: 2) }
+                }
+            }
+            guard !data.isEmpty else { throw OBDError.message("Данные не прочитаны.") }
+            let name = "ecu_\(rid)_\(String(format: "%08X", start)).bin"
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+            try data.write(to: url)
+            self.dumpURL = url
+            return (self.cancelFlag ? "Остановлено. " : "") + "Сохранено \(data.count) байт. Нажмите «Поделиться», чтобы сохранить файл в «Файлы»."
+        }
+    }
+}
+
+// MARK: - Сервис: общие элементы интерфейса
+
+extension View {
+    func fieldStyle() -> some View {
+        self.padding(12)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+            .foregroundStyle(.white)
+    }
+    func dim(_ c: Bool) -> some View { self.opacity(c ? 0.45 : 1).disabled(c) }
+}
+
+struct Screen<Content: View>: View {
+    let title: String
+    let content: Content
+    @EnvironmentObject var kit: ServiceKit
+
+    init(title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+            ScrollView {
+                VStack(spacing: 16) { content }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .onAppear { kit.clearStatus() }
+    }
+}
+
+struct KitStatus: View {
+    @EnvironmentObject var kit: ServiceKit
+    var body: some View {
+        VStack(spacing: 10) {
+            if let b = kit.busyText {
+                HStack(spacing: 10) { ProgressView().tint(.white); Text(b).foregroundStyle(.white) }
+                    .font(.subheadline).card()
+            }
+            if let e = kit.error {
+                Label(e, systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline).foregroundStyle(Theme.bad).card()
+            }
+            if let m = kit.message {
+                Label(m, systemImage: "checkmark.circle.fill")
+                    .font(.subheadline).foregroundStyle(Theme.ok).card()
+            }
+        }
+    }
+}
+
+struct NeedConnection: View {
+    var body: some View {
+        Label("Сначала подключитесь к адаптеру на вкладке «Связь».", systemImage: "antenna.radiowaves.left.and.right.slash")
+            .font(.subheadline).foregroundStyle(Theme.warn).card()
+    }
+}
+
+struct SafetyNote: View {
+    var body: some View {
+        Label {
+            Text("Перед началом: подключите зарядное устройство или держите двигатель заведённым, зажигание включено, потребители выключены. Не отключайте адаптер и не закрывайте приложение во время записи.")
+                .font(.footnote).foregroundStyle(Theme.text2)
+        } icon: {
+            Image(systemName: "bolt.batteryblock.fill").foregroundStyle(Theme.warn)
+        }
+        .card()
+    }
+}
+
+struct HexField: View {
+    let title: String
+    @Binding var text: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(Theme.text2)
+            TextField(title, text: $text)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+                .fieldStyle()
+        }
+    }
+}
+
+struct RiskGate<Content: View>: View {
+    let title: String
+    let content: Content
+    @AppStorage("advancedAccepted") private var accepted = false
+
+    init(title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        Screen(title: title) {
+            if accepted { content } else { gate }
+        }
+    }
+
+    private var gate: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Image(systemName: "exclamationmark.shield.fill").font(.system(size: 42)).foregroundStyle(Theme.warn)
+            Text("Расширенные функции").font(.title2.weight(.bold)).foregroundStyle(.white)
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach([
+                    "Запись неверных значений может вывести блок из строя или отключить системы безопасности (подушки, ABS, рулевое).",
+                    "Меняйте только то, что описано в проверенной документации для вашей модели и года выпуска.",
+                    "Не отключайте системы безопасности и контроля выбросов — это опасно и во многих странах незаконно.",
+                    "Изменения могут повлиять на гарантию. Ответственность за результат несёте вы.",
+                ], id: \.self) { t in
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "circle.fill").font(.system(size: 6)).foregroundStyle(Theme.warn).padding(.top, 7)
+                        Text(t).font(.subheadline).foregroundStyle(.white.opacity(0.9))
+                    }
+                }
+            }
+            Button { accepted = true } label: { Text("Понимаю риски, продолжить") }
+                .buttonStyle(GlowButtonStyle())
+        }
+        .card(padding: 20)
+    }
+}
+
+struct ConfirmSheet: View {
+    let title: String
+    let details: String
+    let actionTitle: String
+    let onConfirm: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var word = ""
+
+    private var ok: Bool { word.trimmingCharacters(in: .whitespaces).uppercased() == "ДА" }
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+            VStack(alignment: .leading, spacing: 14) {
+                Image(systemName: "exclamationmark.shield.fill").font(.system(size: 38)).foregroundStyle(Theme.warn)
+                Text(title).font(.title3.weight(.bold)).foregroundStyle(.white)
+                Text(details).font(.subheadline).foregroundStyle(Theme.text2)
+                Text("Для подтверждения введите слово ДА").font(.footnote).foregroundStyle(Theme.text2)
+                TextField("ДА", text: $word).textInputAutocapitalization(.characters).autocorrectionDisabled().fieldStyle()
+                Button { onConfirm(); dismiss() } label: { Text(actionTitle) }
+                    .buttonStyle(GlowButtonStyle()).dim(!ok)
+                Button { dismiss() } label: { Text("Отмена") }
+                    .buttonStyle(GhostButtonStyle(color: Theme.text2))
+                Spacer()
+            }
+            .padding(20)
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+struct ImportSheet: View {
+    @EnvironmentObject var kit: ServiceKit
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var result: String?
+    @State private var failed = false
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Импорт профилей").font(.title3.weight(.bold)).foregroundStyle(.white)
+                Text("Вставьте JSON с профилями из вашей документации. Образец формата можно скопировать кнопкой ниже.")
+                    .font(.footnote).foregroundStyle(Theme.text2)
+                TextEditor(text: $text)
+                    .scrollContentBackground(.hidden)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(minHeight: 180)
+                    .padding(8)
+                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+                    .foregroundStyle(.white)
+                if let r = result {
+                    Text(r).font(.footnote).foregroundStyle(failed ? Theme.bad : Theme.ok)
+                }
+                HStack(spacing: 10) {
+                    Button { text = UIPasteboard.general.string ?? text } label: { Text("Вставить") }
+                        .buttonStyle(GhostButtonStyle())
+                    Button { UIPasteboard.general.string = profileTemplateJSON; result = "Шаблон скопирован в буфер."; failed = false } label: { Text("Копировать шаблон") }
+                        .buttonStyle(GhostButtonStyle())
+                }
+                Button {
+                    do { result = try kit.importPack(text); failed = false; Haptics.success() }
+                    catch { result = error.localizedDescription; failed = true; Haptics.warning() }
+                } label: { Text("Импортировать") }
+                    .buttonStyle(GlowButtonStyle())
+                Button { dismiss() } label: { Text("Закрыть") }
+                    .buttonStyle(GhostButtonStyle(color: Theme.text2))
+                Spacer()
+            }
+            .padding(20)
+        }
+    }
+}
+
+// MARK: - Сервис: главный экран (плитки)
+
+struct ServiceTile<Dest: View>: View {
+    let title: String
+    let subtitle: String
+    let icon: String
+    var expert: Bool = false
+    let destination: () -> Dest
+
+    init(title: String, subtitle: String, icon: String, expert: Bool = false, @ViewBuilder destination: @escaping () -> Dest) {
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = icon
+        self.expert = expert
+        self.destination = destination
+    }
+
+    var body: some View {
+        NavigationLink {
+            destination()
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Image(systemName: icon)
+                        .font(.system(size: 20, weight: .semibold))
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    Spacer()
+                    if expert { Pill(text: "Эксперт", color: Theme.warn) }
+                }
+                Spacer(minLength: 0)
+                Text(title).font(.headline).foregroundStyle(.white).multilineTextAlignment(.leading)
+                Text(subtitle).font(.caption).foregroundStyle(Theme.text2).multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
+            .card(padding: 14)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct ServiceHomeView: View {
+    @EnvironmentObject var obd: OBDService
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AppBackground()
+                ScrollView {
+                    VStack(spacing: 16) {
+                        ScreenTitle(text: "Сервис")
+                        if !obd.isConnected { NeedConnection() }
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
+                            ServiceTile(title: "Готовность к техосмотру", subtitle: "Мониторы систем выбросов", icon: "checkmark.shield") { ReadinessView() }
+                            ServiceTile(title: "Блоки и версии ПО", subtitle: "Калибровка, номера прошивок", icon: "cpu") { ECUInfoView() }
+                            ServiceTile(title: "Калибровки и адаптации", subtitle: "Процедуры по вашим профилям", icon: "slider.horizontal.3", expert: true) { CalibrationView() }
+                            ServiceTile(title: "Скрытые функции", subtitle: "Кодирование по профилям", icon: "wand.and.stars", expert: true) { CodingView() }
+                            ServiceTile(title: "Копия данных блока", subtitle: "Чтение памяти в файл", icon: "externaldrive.badge.plus", expert: true) { DumpView() }
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 30)
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+}
+
+// MARK: - Готовность к техосмотру
+
+struct ReadinessView: View {
+    @EnvironmentObject var obd: OBDService
+    @State private var result: Readiness?
+    @State private var error: String?
+    @State private var loading = false
+
+    var body: some View {
+        Screen(title: "Готовность к техосмотру") {
+            if !obd.isConnected { NeedConnection() }
+            Button {
+                Task {
+                    loading = true; error = nil
+                    do { result = try await obd.readReadiness(); Haptics.success() }
+                    catch { self.error = error.localizedDescription; Haptics.warning() }
+                    loading = false
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    if loading { ProgressView().tint(.white) } else { Image(systemName: "checkmark.shield") }
+                    Text("Проверить мониторы")
+                }
+            }
+            .buttonStyle(GlowButtonStyle()).dim(!obd.isConnected || loading)
+
+            if let e = error {
+                Label(e, systemImage: "exclamationmark.triangle.fill").font(.subheadline).foregroundStyle(Theme.bad).card()
+            }
+            if let r = result {
+                let notReady = r.items.filter { !$0.ready }.count
+                HStack {
+                    Pill(text: r.milOn ? "Check Engine горит" : "Check Engine не горит",
+                         color: r.milOn ? Theme.warn : Theme.ok,
+                         icon: r.milOn ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                    Pill(text: notReady == 0 ? "Все готовы" : "Не готово: \(notReady)",
+                         color: notReady == 0 ? Theme.ok : Theme.warn)
+                    Spacer()
+                }
+                VStack(spacing: 12) {
+                    ForEach(r.items) { i in
+                        HStack {
+                            Image(systemName: i.ready ? "checkmark.circle.fill" : "clock.fill")
+                                .foregroundStyle(i.ready ? Theme.ok : Theme.warn)
+                            Text(i.name).foregroundStyle(.white).font(.subheadline)
+                            Spacer()
+                            Text(i.ready ? "Готов" : "Не завершён").font(.caption).foregroundStyle(Theme.text2)
+                        }
+                    }
+                }
+                .card()
+                Text("После стирания ошибок или отключения аккумулятора мониторы сбрасываются. Они завершаются сами за несколько поездок в разных режимах (прогрев, трасса, город). Требования к техосмотру зависят от страны.")
+                    .font(.footnote).foregroundStyle(Theme.text2).padding(.horizontal, 4)
+            }
+        }
+    }
+}
+
+// MARK: - Блоки и версии ПО
+
+struct ECUInfoView: View {
+    @EnvironmentObject var obd: OBDService
+    @EnvironmentObject var kit: ServiceKit
+    @State private var req = "7E0"
+    @State private var resp = "7E8"
+
+    var body: some View {
+        Screen(title: "Блоки и версии ПО") {
+            KitStatus()
+            if !obd.isConnected { NeedConnection() }
+
+            Group {
+            SectionHeader(title: "Калибровка двигателя (OBD-II)", subtitle: "Идентификатор прошивки и контрольная сумма")
+            Button { Task { await kit.loadCalibration(obd: obd) } } label: { Label("Прочитать", systemImage: "cpu") }
+                .buttonStyle(GlowButtonStyle()).dim(!obd.isConnected || kit.busyText != nil)
+            if !kit.calibItems.isEmpty {
+                VStack(spacing: 10) { ForEach(kit.calibItems) { InfoRow(title: $0.title, value: $0.value) } }.card()
+            }
+
+            }
+            Group {
+            SectionHeader(title: "Другие блоки (UDS)", subtitle: "Поиск по стандартным адресам 7E0–7E7")
+            Button { Task { await kit.scanECUs(obd: obd) } } label: { Label("Найти блоки", systemImage: "magnifyingglass") }
+                .buttonStyle(GhostButtonStyle()).dim(!obd.isConnected || kit.busyText != nil)
+            ForEach(kit.foundECUs) { e in
+                Button {
+                    req = e.request; resp = e.response
+                    Task { await kit.readECUInfo(request: e.request, response: e.response, obd: obd) }
+                } label: {
+                    HStack {
+                        Image(systemName: "memorychip").foregroundStyle(Theme.accent)
+                        Text("Блок \(e.request) → \(e.response)").foregroundStyle(.white)
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(Theme.text2)
+                    }
+                    .card(padding: 12)
+                }
+                .buttonStyle(.plain)
+            }
+
+            }
+            Group {
+            SectionHeader(title: "Блок по адресу", subtitle: "Адреса ABS, подушек, кузова и др. зависят от марки — смотрите в документации")
+            HStack(spacing: 10) { HexField(title: "Запрос", text: $req); HexField(title: "Ответ", text: $resp) }
+            Button { Task { await kit.readECUInfo(request: req, response: resp, obd: obd) } } label: { Label("Прочитать идентификаторы", systemImage: "doc.text.magnifyingglass") }
+                .buttonStyle(GhostButtonStyle()).dim(!obd.isConnected || kit.busyText != nil)
+            if !kit.ecuInfo.isEmpty {
+                VStack(spacing: 10) { ForEach(kit.ecuInfo) { InfoRow(title: $0.title, value: $0.value) } }.card()
+            }
+            }
+        }
+    }
+}
+
+// MARK: - Скрытые функции (кодирование по профилям)
+
+enum CodingAction: Identifiable {
+    case write(FunctionProfile, Bool)
+    case rollback(CodingBackup)
+    var id: String {
+        switch self {
+        case .write(let p, let e): return "w\(p.id)\(e)"
+        case .rollback(let b): return "r\(b.id)"
+        }
+    }
+}
+
+struct CodingView: View {
+    @EnvironmentObject var obd: OBDService
+    @EnvironmentObject var kit: ServiceKit
+    @State private var pending: CodingAction?
+    @State private var showAdd = false
+    @State private var showImport = false
+
+    private var blocked: Bool { !obd.isConnected || kit.busyText != nil }
+
+    var body: some View {
+        RiskGate(title: "Скрытые функции") {
+            KitStatus()
+            if !obd.isConnected { NeedConnection() }
+            SafetyNote()
+
+            Label {
+                Text("Приложение не содержит готовых таблиц кодирования: у каждой марки, модели и года они разные, а неверная запись опасна. Добавьте профили из проверенной документации на ваш автомобиль.")
+                    .font(.footnote).foregroundStyle(Theme.text2)
+            } icon: { Image(systemName: "info.circle").foregroundStyle(Theme.accent) }
+            .card()
+
+            SectionHeader(title: "Ваши функции")
+            if kit.functions.isEmpty {
+                Text("Пока нет профилей. Добавьте вручную или импортируйте.")
+                    .font(.subheadline).foregroundStyle(Theme.text2).card()
+            }
+            ForEach(kit.functions) { f in functionCard(f) }
+
+            HStack(spacing: 10) {
+                Button { showAdd = true } label: { Label("Добавить", systemImage: "plus") }.buttonStyle(GhostButtonStyle())
+                Button { showImport = true } label: { Label("Импорт", systemImage: "square.and.arrow.down") }.buttonStyle(GhostButtonStyle())
+            }
+
+            if !kit.backups.isEmpty {
+                SectionHeader(title: "Резервные копии", subtitle: "Исходное значение сохраняется перед каждой записью")
+                ForEach(kit.backups.prefix(10)) { b in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(b.profileName).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                        Text("\(b.date.formatted(date: .abbreviated, time: .shortened)) · блок \(b.requestID) · DID \(b.did)")
+                            .font(.caption).foregroundStyle(Theme.text2)
+                        Text(b.originalHex).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.text2).lineLimit(2)
+                        Button { pending = .rollback(b) } label: { Label("Вернуть исходное значение", systemImage: "arrow.uturn.backward") }
+                            .buttonStyle(GhostButtonStyle(color: Theme.warn)).dim(blocked)
+                    }
+                    .card()
+                }
+            }
+        }
+        .sheet(isPresented: $showAdd) { FunctionEditor() }
+        .sheet(isPresented: $showImport) { ImportSheet() }
+        .sheet(item: $pending) { a in
+            switch a {
+            case .write(let p, let enable):
+                ConfirmSheet(title: "\(enable ? "Включить" : "Выключить"): \(p.name)",
+                             details: "Будет изменено значение в блоке \(p.requestID) (DID \(p.did), байт \(p.byteIndex), маска \(p.mask)). Исходное значение сохранится в резервной копии.",
+                             actionTitle: enable ? "Включить" : "Выключить") {
+                    Task { await kit.setFunction(p, enable: enable, obd: obd) }
+                }
+            case .rollback(let b):
+                ConfirmSheet(title: "Вернуть исходное значение",
+                             details: "В блок \(b.requestID) (DID \(b.did)) будет записано значение: \(b.originalHex)",
+                             actionTitle: "Восстановить") {
+                    Task { await kit.rollback(b, obd: obd) }
+                }
+            }
+        }
+    }
+
+    private func functionCard(_ f: FunctionProfile) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(f.name).font(.headline).foregroundStyle(.white)
+                    if !f.note.isEmpty { Text(f.note).font(.caption).foregroundStyle(Theme.text2) }
+                }
+                Spacer()
+                if let s = kit.functionStates[f.id] {
+                    Pill(text: s ? "Включено" : "Выключено", color: s ? Theme.ok : Theme.text2)
+                }
+            }
+            Text("Блок \(f.requestID) · DID \(f.did) · байт \(f.byteIndex) · маска \(f.mask)")
+                .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.text2)
+            HStack(spacing: 8) {
+                Button { Task { await kit.readFunction(f, obd: obd) } } label: { Text("Прочитать") }
+                    .buttonStyle(GhostButtonStyle()).dim(blocked)
+                Button { pending = .write(f, true) } label: { Text("Вкл") }
+                    .buttonStyle(GhostButtonStyle(color: Theme.ok)).dim(blocked)
+                Button { pending = .write(f, false) } label: { Text("Выкл") }
+                    .buttonStyle(GhostButtonStyle(color: Theme.warn)).dim(blocked)
+            }
+        }
+        .card()
+        .contextMenu {
+            Button(role: .destructive) { kit.functions.removeAll { $0.id == f.id } } label: { Label("Удалить профиль", systemImage: "trash") }
+        }
+    }
+}
+
+struct FunctionEditor: View {
+    @EnvironmentObject var kit: ServiceKit
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var note = ""
+    @State private var req = "7E0"
+    @State private var resp = "7E8"
+    @State private var did = ""
+    @State private var byteIndex = "0"
+    @State private var mask = "01"
+    @State private var onWhenSet = true
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Новый профиль функции").font(.title3.weight(.bold)).foregroundStyle(.white)
+                    TextField("Название", text: $name).fieldStyle()
+                    TextField("Описание (модель, источник)", text: $note).fieldStyle()
+                    HStack(spacing: 10) { HexField(title: "Запрос", text: $req); HexField(title: "Ответ", text: $resp) }
+                    HexField(title: "DID (HEX)", text: $did)
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Байт №").font(.caption).foregroundStyle(Theme.text2)
+                            TextField("0", text: $byteIndex).keyboardType(.numberPad).fieldStyle()
+                        }
+                        HexField(title: "Маска (HEX)", text: $mask)
+                    }
+                    Toggle("Бит = 1 означает «включено»", isOn: $onWhenSet).foregroundStyle(.white).tint(Theme.accent)
+                    Button {
+                        kit.functions.append(FunctionProfile(name: name, note: note, requestID: req.uppercased(), responseID: resp.uppercased(),
+                                                             did: did.uppercased(), byteIndex: Int(byteIndex) ?? 0, mask: mask.uppercased(), bitSetMeansOn: onWhenSet))
+                        dismiss()
+                    } label: { Text("Сохранить") }
+                        .buttonStyle(GlowButtonStyle()).dim(name.isEmpty || did.isEmpty)
+                    Button { dismiss() } label: { Text("Отмена") }.buttonStyle(GhostButtonStyle(color: Theme.text2))
+                }
+                .padding(20)
+            }
+        }
+    }
+}
+
+// MARK: - Калибровки и адаптации
+
+struct CalibrationView: View {
+    @EnvironmentObject var obd: OBDService
+    @EnvironmentObject var kit: ServiceKit
+    @State private var pending: RoutineProfile?
+    @State private var showImport = false
+    @State private var showAdd = false
+
+    private var blocked: Bool { !obd.isConnected || kit.busyText != nil }
+
+    var body: some View {
+        RiskGate(title: "Калибровки и адаптации") {
+            KitStatus()
+            if !obd.isConnected { NeedConnection() }
+            SafetyNote()
+
+            Label {
+                Text("Процедуры вроде калибровки угла руля, адаптации дросселя или регистрации АКБ у каждой марки имеют свои идентификаторы. Добавьте профиль из документации на вашу модель — приложение выполнит его и покажет ответ блока.")
+                    .font(.footnote).foregroundStyle(Theme.text2)
+            } icon: { Image(systemName: "info.circle").foregroundStyle(Theme.accent) }
+            .card()
+
+            SectionHeader(title: "Ваши процедуры")
+            if kit.routines.isEmpty {
+                Text("Пока нет профилей. Добавьте вручную или импортируйте.")
+                    .font(.subheadline).foregroundStyle(Theme.text2).card()
+            }
+            ForEach(kit.routines) { r in
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(r.name).font(.headline).foregroundStyle(.white)
+                    if !r.note.isEmpty { Text(r.note).font(.caption).foregroundStyle(Theme.text2) }
+                    if !r.steps.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(r.steps.enumerated()), id: \.offset) { i, s in
+                                HStack(alignment: .top, spacing: 8) {
+                                    Text("\(i + 1)").font(.caption.bold()).foregroundStyle(.white)
+                                        .frame(width: 20, height: 20).background(Theme.gradient, in: Circle())
+                                    Text(s).font(.footnote).foregroundStyle(.white.opacity(0.9))
+                                }
+                            }
+                        }
+                    }
+                    Text("Блок \(r.requestID) · процедура \(r.routineID)")
+                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.text2)
+                    Button { pending = r } label: { Label("Запустить", systemImage: "play.fill") }
+                        .buttonStyle(GlowButtonStyle()).dim(blocked)
+                }
+                .card()
+                .contextMenu {
+                    Button(role: .destructive) { kit.routines.removeAll { $0.id == r.id } } label: { Label("Удалить профиль", systemImage: "trash") }
+                }
+            }
+            HStack(spacing: 10) {
+                Button { showAdd = true } label: { Label("Добавить", systemImage: "plus") }.buttonStyle(GhostButtonStyle())
+                Button { showImport = true } label: { Label("Импорт", systemImage: "square.and.arrow.down") }.buttonStyle(GhostButtonStyle())
+            }
+        }
+        .sheet(isPresented: $showAdd) { RoutineEditor() }
+        .sheet(isPresented: $showImport) { ImportSheet() }
+        .sheet(item: $pending) { r in
+            ConfirmSheet(title: "Запустить: \(r.name)",
+                         details: "Выполните шаги из списка. Процедура будет отправлена блоку \(r.requestID) (ID \(r.routineID)).",
+                         actionTitle: "Запустить") {
+                Task { await kit.runRoutine(r, obd: obd) }
+            }
+        }
+    }
+}
+
+struct RoutineEditor: View {
+    @EnvironmentObject var kit: ServiceKit
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var note = ""
+    @State private var req = "7E0"
+    @State private var resp = "7E8"
+    @State private var rid = ""
+    @State private var option = ""
+    @State private var ext = true
+    @State private var steps = ""
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Новая процедура").font(.title3.weight(.bold)).foregroundStyle(.white)
+                    TextField("Название", text: $name).fieldStyle()
+                    TextField("Описание (модель, источник)", text: $note).fieldStyle()
+                    HStack(spacing: 10) { HexField(title: "Запрос", text: $req); HexField(title: "Ответ", text: $resp) }
+                    HexField(title: "ID процедуры (HEX)", text: $rid)
+                    HexField(title: "Параметры (HEX через пробел, можно пусто)", text: $option)
+                    Toggle("Расширенная сессия (10 03)", isOn: $ext).foregroundStyle(.white).tint(Theme.accent)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Шаги перед запуском (по одному в строке)").font(.caption).foregroundStyle(Theme.text2)
+                        TextEditor(text: $steps).scrollContentBackground(.hidden).frame(height: 90)
+                            .padding(8).background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(.white)
+                    }
+                    Button {
+                        let list = steps.split(separator: "\n").map { String($0) }
+                        kit.routines.append(RoutineProfile(name: name, note: note, requestID: req.uppercased(), responseID: resp.uppercased(),
+                                                           routineID: rid.uppercased(), option: option.uppercased(), extendedSession: ext, steps: list))
+                        dismiss()
+                    } label: { Text("Сохранить") }
+                        .buttonStyle(GlowButtonStyle()).dim(name.isEmpty || rid.isEmpty)
+                    Button { dismiss() } label: { Text("Отмена") }.buttonStyle(GhostButtonStyle(color: Theme.text2))
+                }
+                .padding(20)
+            }
+        }
+    }
+}
+
+// MARK: - Копия данных блока (чтение памяти)
+
+struct DumpView: View {
+    @EnvironmentObject var obd: OBDService
+    @EnvironmentObject var kit: ServiceKit
+    @State private var req = "7E0"
+    @State private var resp = "7E8"
+    @State private var start = "00000000"
+    @State private var length = "1024"
+    @State private var chunk = 128
+    @State private var addrBytes = 4
+    @State private var confirm = false
+
+    private var blocked: Bool { !obd.isConnected || kit.busyText != nil }
+
+    var body: some View {
+        RiskGate(title: "Копия данных блока") {
+            KitStatus()
+            if !obd.isConnected { NeedConnection() }
+            SafetyNote()
+
+            Label {
+                Text("Чтение памяти (UDS 0x23) не меняет данные блока, но работает только там, где производитель его разрешил. Большинство блоков требуют разблокировки (Security Access) и откажут — приложение не содержит обхода защиты. Полную копию прошивки обычно делают специальным оборудованием. Запись прошивки не поддерживается.")
+                    .font(.footnote).foregroundStyle(Theme.text2)
+            } icon: { Image(systemName: "info.circle").foregroundStyle(Theme.accent) }
+            .card()
+
+            Group {
+            SectionHeader(title: "Параметры чтения")
+            HStack(spacing: 10) { HexField(title: "Запрос", text: $req); HexField(title: "Ответ", text: $resp) }
+            HexField(title: "Начальный адрес (HEX)", text: $start)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Длина, байт (до 1 048 576)").font(.caption).foregroundStyle(Theme.text2)
+                TextField("1024", text: $length).keyboardType(.numberPad).fieldStyle()
+            }
+            HStack {
+                Text("Размер блока").foregroundStyle(.white)
+                Spacer()
+                Picker("Размер блока", selection: $chunk) {
+                    Text("64").tag(64)
+                    Text("128").tag(128)
+                    Text("240").tag(240)
+                }.pickerStyle(.segmented).frame(width: 190)
+            }
+            .card(padding: 12)
+            HStack {
+                Text("Байт в адресе").foregroundStyle(.white)
+                Spacer()
+                Picker("Байт в адресе", selection: $addrBytes) {
+                    Text("2").tag(2)
+                    Text("3").tag(3)
+                    Text("4").tag(4)
+                }.pickerStyle(.segmented).frame(width: 150)
+            }
+            .card(padding: 12)
+
+            }
+            Group {
+            Button { confirm = true } label: { Label("Начать чтение", systemImage: "arrow.down.doc") }
+                .buttonStyle(GlowButtonStyle()).dim(blocked)
+
+            if kit.busyText != nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    ProgressView(value: kit.dumpProgress).tint(Theme.accent)
+                    Text("Прочитано \(kit.dumpBytes) байт").font(.caption).foregroundStyle(Theme.text2)
+                    Button { kit.cancelDump() } label: { Text("Остановить") }
+                        .buttonStyle(GhostButtonStyle(color: Theme.bad))
+                }
+                .card()
+            }
+            if let url = kit.dumpURL {
+                ShareLink(item: url) { Label("Поделиться файлом", systemImage: "square.and.arrow.up") }
+                    .buttonStyle(GhostButtonStyle())
+            }
+            }
+        }
+        .sheet(isPresented: $confirm) {
+            ConfirmSheet(title: "Прочитать память блока \(req)?",
+                         details: "Скорость через ELM327 невысокая: около 1 КБ за несколько секунд. Двигатель должен быть заглушен, зажигание включено.",
+                         actionTitle: "Начать") {
+                let a = UInt32(start.trimmingCharacters(in: .whitespaces), radix: 16) ?? 0
+                Task {
+                    await kit.dump(request: req, response: resp, start: a, length: Int(length) ?? 1024,
+                                   chunk: chunk, addrBytes: addrBytes, obd: obd)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - База кодов неисправностей (причины и способы устранения)
+
+enum DTCDatabase {
+    static func info(for code: String) -> DTCInfo {
+        table[code.uppercased()] ?? fallback(for: code.uppercased())
+    }
+
+    private static func fallback(for code: String) -> DTCInfo {
+        let ch = Array(code)
+        var area = "неизвестная система"
+        var maker = false
+        if ch.count == 5 {
+            switch ch[0] {
+            case "P":
+                maker = (ch[1] == "1" || ch[1] == "3")
+                switch ch[2] {
+                case "0", "1": area = "топливо и воздух (датчики, смесь)"
+                case "2": area = "форсунки и топливоподача"
+                case "3": area = "система зажигания, пропуски зажигания"
+                case "4": area = "системы контроля выбросов"
+                case "5": area = "скорость, холостой ход, вспомогательные цепи"
+                case "6": area = "бортовой компьютер (ЭБУ) и его выходы"
+                case "7", "8", "9": area = "трансмиссия (коробка передач)"
+                default: area = "силовой агрегат"
+                }
+            case "B": area = "кузовная электроника (подушки безопасности, комфорт)"; maker = true
+            case "C": area = "шасси (ABS, ESP, подвеска, рулевое)"; maker = true
+            case "U": area = "связь между блоками управления (шина CAN)"
+            default: break
+            }
+        }
+        var causes = ["Неисправность датчика, исполнительного механизма или их проводки в области: \(area)"]
+        if maker { causes.append("Это код, специфичный для производителя: точное значение зависит от марки и модели") }
+        var fixes = [
+            "Найдите точное описание кода \(code) для вашей марки и модели (кнопка поиска ниже)",
+            "Осмотрите проводку и разъёмы соответствующих узлов: окисление, обрывы, следы влаги",
+            "Проверьте предохранители и состояние аккумулятора (напряжение не ниже 12,4 В)",
+            "Сотрите ошибку и проверьте, возвращается ли она. Если да — нужна углублённая диагностика в сервисе",
+        ]
+        var sev = Severity.warning
+        if code.hasPrefix("B") {
+            fixes.insert("Не проверяйте цепи подушек безопасности самостоятельно — только в сервисе", at: 0)
+        }
+        if code.hasPrefix("U") { sev = .warning }
+        return DTCInfo(title: "\(code): \(area)", severity: sev, causes: causes, fixes: fixes)
+    }
+
+    private static let table: [String: DTCInfo] = {
+        var t: [String: DTCInfo] = [:]
+        func add(_ code: String, _ title: String, _ sev: Severity, _ causes: [String], _ fixes: [String]) {
+            t[code] = DTCInfo(title: title, severity: sev, causes: causes, fixes: fixes)
+        }
+
+        let circuitCauses = ["Обрыв, замыкание или окисление проводки и разъёма", "Неисправный датчик", "Редко — неисправность блока управления"]
+        let circuitFixes = ["Осмотрите разъём и проводку датчика, очистите контакты",
+                            "Проверьте питание и сопротивление датчика по руководству вашей модели",
+                            "Если проводка в порядке — замените датчик",
+                            "Сотрите ошибку и проверьте, вернётся ли она"]
+
+        // Воздух / топливо
+        add("P0016", "Рассогласование положения коленвала и распредвала (ряд 1)", .critical,
+            ["Растянута цепь ГРМ или перескочил ремень ГРМ", "Неисправен датчик коленвала или распредвала", "Неисправен фазорегулятор / проблемы с маслом"],
+            ["Проверьте уровень и состояние масла", "Не ездите, если двигатель работает неровно или слышен шум цепи — возможен перескок ГРМ и поломка двигателя", "Проверьте метки ГРМ и натяжение цепи/ремня в сервисе", "Проверьте датчики коленвала и распредвала, при необходимости замените"])
+        add("P0087", "Давление в топливной рейке слишком низкое", .warning,
+            ["Забит топливный фильтр", "Слабый топливный насос (в т.ч. ТНВД)", "Утечка топлива, неисправный регулятор давления", "Неисправен датчик давления в рейке"],
+            ["Замените топливный фильтр", "Проверьте давление топлива манометром", "Проверьте насос, регулятор давления и трубки на утечки", "Проверьте качество топлива, при плохом — замените"])
+
+        let maf = ["Загрязнён или вышел из строя датчик массового расхода воздуха (ДМРВ)", "Подсос воздуха после датчика (трещины гофры, плохо затянутые хомуты)", "Забит воздушный фильтр", "Проблемы с проводкой или разъёмом"]
+        let mafFix = ["Замените воздушный фильтр", "Осмотрите гофру и патрубки впуска на трещины, подтяните хомуты", "Очистите ДМРВ специальным очистителем (чувствительный элемент руками не трогайте)", "Если не помогло — замените датчик"]
+        add("P0100", "Цепь датчика массового расхода воздуха (ДМРВ)", .warning, maf, mafFix)
+        add("P0101", "ДМРВ: показания вне допустимого диапазона", .warning, maf, mafFix)
+        add("P0102", "ДМРВ: слишком низкий сигнал", .warning, maf, mafFix)
+        add("P0103", "ДМРВ: слишком высокий сигнал", .warning, maf, mafFix)
+
+        let map = ["Засорён или отсоединён вакуумный шланг датчика", "Неисправен датчик давления во впуске (MAP)", "Подсос воздуха во впускном коллекторе", "Проводка или разъём"]
+        let mapFix = ["Проверьте вакуумный шланг датчика", "Проверьте впуск на подсосы воздуха", "Проверьте питание и сигнал датчика", "Замените датчик MAP"]
+        add("P0105", "Цепь датчика давления во впускном коллекторе (MAP)", .warning, map, mapFix)
+        add("P0106", "Датчик MAP: показания вне диапазона", .warning, map, mapFix)
+        add("P0107", "Датчик MAP: слишком низкий сигнал", .warning, map, mapFix)
+        add("P0108", "Датчик MAP: слишком высокий сигнал", .warning, map, mapFix)
+
+        add("P0110", "Цепь датчика температуры впускного воздуха", .info, circuitCauses, circuitFixes)
+        add("P0112", "Датчик температуры впускного воздуха: низкий сигнал", .info, circuitCauses, circuitFixes)
+        add("P0113", "Датчик температуры впускного воздуха: высокий сигнал", .info, circuitCauses, circuitFixes)
+
+        let ect = ["Неисправен датчик температуры охлаждающей жидкости", "Окисление или обрыв проводки", "Термостат или система охлаждения (если показания реально неверны)"]
+        let ectFix = ["Сравните показания на вкладке «Датчики» с реальной температурой (на прогретом двигателе ~90 °C)", "Проверьте разъём и проводку датчика", "Замените датчик температуры ОЖ", "Следите за температурой: при неисправном датчике блок может не включать вентилятор — риск перегрева"]
+        add("P0115", "Цепь датчика температуры охлаждающей жидкости", .warning, ect, ectFix)
+        add("P0117", "Датчик температуры ОЖ: низкий сигнал", .warning, ect, ectFix)
+        add("P0118", "Датчик температуры ОЖ: высокий сигнал", .warning, ect, ectFix)
+
+        let tps = ["Износ или загрязнение датчика положения дроссельной заслонки", "Нагар на дроссельной заслонке", "Проводка и разъём", "Неисправность электронного дросселя"]
+        let tpsFix = ["Очистите дроссельный узел специальным очистителем", "Проверьте разъём и проводку", "Выполните адаптацию дросселя (после очистки/сброса клеммы)", "При неисправности — замена дроссельного узла"]
+        add("P0120", "Цепь датчика положения дросселя / педали (A)", .warning, tps, tpsFix)
+        add("P0121", "Датчик положения дросселя: показания вне диапазона", .warning, tps, tpsFix)
+        add("P0122", "Датчик положения дросселя: низкий сигнал", .warning, tps, tpsFix)
+        add("P0123", "Датчик положения дросселя: высокий сигнал", .warning, tps, tpsFix)
+
+        add("P0125", "Недостаточная температура ОЖ для режима обратной связи", .info,
+            ["Термостат застрял в открытом положении", "Неисправен датчик температуры ОЖ", "Низкий уровень охлаждающей жидкости"],
+            ["Проверьте уровень ОЖ", "Проверьте, прогревается ли двигатель до рабочей температуры", "Замените термостат", "Проверьте датчик температуры ОЖ"])
+        add("P0128", "Температура ОЖ ниже порога термостата", .info,
+            ["Термостат залип в открытом положении", "Неисправен датчик температуры ОЖ", "Низкий уровень ОЖ"],
+            ["Проверьте уровень ОЖ", "Замените термостат (самая частая причина)", "Проверьте датчик температуры ОЖ"])
+
+        // Кислородные датчики
+        let o2Kinds = ["цепь датчика", "низкое напряжение", "высокое напряжение", "медленный отклик", "нет активности", "цепь нагревателя"]
+        let o2Causes = ["Датчик выработал ресурс или загрязнён", "Обрыв проводки / окисленный разъём", "Утечка выхлопа перед датчиком", "Неправильная смесь (подсос воздуха, форсунки)", "Сгорел предохранитель или нагреватель датчика"]
+        let o2Fix = ["Проверьте разъём, проводку и предохранитель нагревателя", "Устраните подсосы воздуха и утечки выхлопа", "Проверьте топливные коррекции на вкладке «Датчики»", "Замените датчик (его ресурс обычно 80–150 тыс. км)"]
+        let o2Sets: [(Int, String)] = [(130, "ряд 1, датчик 1 (до катализатора)"), (136, "ряд 1, датчик 2 (после катализатора)"),
+                                       (150, "ряд 2, датчик 1 (до катализатора)"), (156, "ряд 2, датчик 2 (после катализатора)")]
+        for (start, name) in o2Sets {
+            for (i, kind) in o2Kinds.enumerated() {
+                add(String(format: "P%04d", start + i), "Кислородный датчик, \(name): \(kind)", .warning, o2Causes, o2Fix)
+            }
+        }
+
+        // Смесь
+        add("P0171", "Бедная смесь (ряд 1)", .warning,
+            ["Подсос воздуха (впускной коллектор, патрубки, вакуумные шланги)", "Загрязнён ДМРВ", "Низкое давление топлива, забитый фильтр или форсунки", "Утечка выхлопа перед лямбда-зондом", "Неисправная вентиляция картера (PCV)"],
+            ["Осмотрите впускной тракт и вакуумные шланги на трещины", "Очистите ДМРВ", "Проверьте давление топлива и замените топливный фильтр", "Проверьте систему вентиляции картера", "Проверьте лямбда-зонд"])
+        add("P0172", "Богатая смесь (ряд 1)", .warning,
+            ["Забит воздушный фильтр", "Неисправный ДМРВ или лямбда-зонд", "Подтекающие форсунки или высокое давление топлива", "Неисправный датчик температуры ОЖ"],
+            ["Замените воздушный фильтр", "Проверьте ДМРВ и лямбда-зонд", "Проверьте давление топлива и форсунки", "Проверьте датчик температуры ОЖ"])
+        add("P0174", "Бедная смесь (ряд 2)", .warning, t["P0171"]!.causes, t["P0171"]!.fixes)
+        add("P0175", "Богатая смесь (ряд 2)", .warning, t["P0172"]!.causes, t["P0172"]!.fixes)
+
+        // Форсунки
+        for n in 1...8 {
+            add("P020\(n)", "Цепь форсунки цилиндра \(n)", .warning,
+                ["Обрыв или замыкание проводки форсунки", "Неисправная форсунка", "Окисленный разъём", "Редко — драйвер форсунки в блоке управления"],
+                ["Осмотрите разъём и проводку форсунки", "Измерьте сопротивление форсунки (по данным производителя)", "Замените форсунку или промойте её", "Если ошибки на нескольких цилиндрах — проверьте блок управления и питание"])
+        }
+
+        add("P0217", "Перегрев двигателя", .critical,
+            ["Низкий уровень охлаждающей жидкости или утечка", "Неисправен термостат", "Не включается вентилятор радиатора", "Неисправна помпа, забит радиатор"],
+            ["Немедленно остановитесь и заглушите двигатель. Не открывайте крышку расширительного бачка на горячем двигателе", "После остывания проверьте уровень ОЖ и утечки", "Проверьте работу вентилятора и термостата", "Не ездите до устранения причины — риск повреждения ГБЦ"])
+        add("P0230", "Цепь управления топливным насосом", .warning,
+            ["Неисправно реле или предохранитель топливного насоса", "Неисправен топливный насос", "Проблемы проводки"],
+            ["Проверьте предохранитель и реле насоса", "Проверьте напряжение на насосе", "Замените насос при необходимости"])
+        add("P0234", "Избыточное давление наддува (турбина)", .warning,
+            ["Заедает актуатор или вестгейт турбины", "Неисправен клапан управления наддувом", "Неисправен датчик давления наддува"],
+            ["Проверьте шланги и актуатор вестгейта", "Проверьте электромагнитный клапан наддува", "Проверьте датчик давления наддува", "Обратитесь в сервис — избыточный наддув вредит двигателю"])
+        add("P0299", "Недостаточное давление наддува (турбина)", .warning,
+            ["Утечка воздуха в патрубках после турбины/интеркулера", "Неисправен вестгейт / геометрия турбины", "Износ или повреждение турбины", "Забит воздушный фильтр или катализатор/DPF"],
+            ["Проверьте патрубки и хомуты интеркулера на лопнувшие места и масло", "Замените воздушный фильтр", "Проверьте работу актуатора турбины", "Проверьте люфт вала турбины в сервисе"])
+        add("P0380", "Цепь свечей накала (A)", .warning,
+            ["Перегорели свечи накала", "Неисправно реле свечей накала", "Окисление или обрыв проводки"],
+            ["Измерьте сопротивление каждой свечи", "Проверьте реле и предохранитель", "Замените неисправные свечи накала"])
+        add("P0670", "Цепь блока управления свечами накала", .warning,
+            ["Неисправен блок управления свечами накала", "Проводка или предохранитель", "Неисправные свечи накала"],
+            ["Проверьте предохранители и питание блока", "Проверьте свечи накала", "Замените блок управления свечами"])
+
+        // Зажигание и пропуски
+        add("P0300", "Случайные / множественные пропуски зажигания", .warning,
+            ["Изношенные свечи зажигания", "Неисправные катушки или провода", "Подсос воздуха, плохое качество топлива", "Низкая компрессия, проблемы ГРМ", "Низкое давление топлива или неисправные форсунки"],
+            ["Если лампа Check Engine мигает — прекратите поездку: пропуски портят катализатор", "Замените свечи зажигания", "Проверьте катушки зажигания (поменяйте местами для проверки)", "Проверьте давление топлива и подсосы воздуха", "При необходимости измерьте компрессию"])
+        for n in 1...8 {
+            add("P030\(n)", "Пропуски зажигания в цилиндре \(n)", .warning,
+                ["Изношенная свеча или повреждённая катушка цилиндра \(n)", "Неисправная форсунка цилиндра \(n)", "Низкая компрессия в цилиндре \(n)", "Подсос воздуха около цилиндра \(n)"],
+                ["Если Check Engine мигает — прекратите поездку, иначе пострадает катализатор", "Замените свечу цилиндра \(n)", "Поменяйте катушку с соседним цилиндром и посмотрите, переместилась ли ошибка", "Проверьте форсунку и компрессию цилиндра \(n)"])
+            add("P035\(n)", "Цепь катушки зажигания цилиндра \(n)", .warning,
+                ["Неисправная катушка зажигания", "Обрыв проводки или плохой контакт разъёма", "Редко — драйвер катушки в блоке управления"],
+                ["Проверьте разъём и проводку катушки", "Поменяйте катушку с другим цилиндром для проверки", "Замените катушку и свечи"])
+        }
+        add("P0325", "Цепь датчика детонации (ряд 1)", .warning, circuitCauses, circuitFixes)
+        add("P0335", "Цепь датчика положения коленвала", .critical,
+            ["Неисправен датчик коленвала", "Повреждён задающий диск / шкив", "Проводка и разъём датчика"],
+            ["Двигатель может внезапно заглохнуть — ограничьте поездки", "Проверьте разъём и проводку датчика", "Проверьте зазор и состояние зубчатого диска", "Замените датчик коленвала"])
+        add("P0336", "Датчик коленвала: сигнал вне диапазона", .critical, t["P0335"]!.causes, t["P0335"]!.fixes)
+        add("P0340", "Цепь датчика положения распредвала", .warning, circuitCauses, circuitFixes)
+        add("P0341", "Датчик распредвала: сигнал вне диапазона", .warning,
+            ["Неисправен датчик распредвала", "Растянута цепь ГРМ, нарушены фазы", "Проводка и разъём"],
+            ["Проверьте проводку и разъём", "Проверьте состояние цепи/ремня ГРМ", "Замените датчик распредвала"])
+
+        // Выбросы
+        let egr = ["Закоксован или залип клапан EGR", "Забиты каналы рециркуляции нагаром", "Неисправен датчик или вакуумный привод клапана", "Проводка и разъём"]
+        let egrFix = ["Снимите и очистите клапан EGR и каналы от нагара", "Проверьте вакуумные шланги или электропривод клапана", "Замените клапан EGR, если не помогло"]
+        add("P0400", "Система рециркуляции отработавших газов (EGR)", .warning, egr, egrFix)
+        add("P0401", "Недостаточный поток EGR", .warning, egr, egrFix)
+        add("P0402", "Избыточный поток EGR", .warning, egr, egrFix)
+        add("P0403", "Цепь управления клапаном EGR", .warning, egr, egrFix)
+        add("P0411", "Неправильный поток системы вторичного воздуха", .info,
+            ["Неисправен насос вторичного воздуха", "Забит клапан или шланги", "Проводка и реле"],
+            ["Проверьте насос и реле", "Проверьте шланги и клапан вторичного воздуха", "Замените неисправный узел"])
+
+        let cat = ["Катализатор выработал ресурс", "Неисправен лямбда-зонд после катализатора", "Утечка выхлопа до или в районе катализатора", "Длительные пропуски зажигания или богатая смесь, которые повредили катализатор"]
+        let catFix = ["Сначала исключите причины: пропуски зажигания, утечки выхлопа, ошибки смеси", "Проверьте лямбда-зонды (до и после катализатора)", "Если всё исправно — замените катализатор", "Ехать можно, но не откладывайте: расход топлива и выбросы растут"]
+        add("P0420", "Эффективность катализатора ниже порога (ряд 1)", .warning, cat, catFix)
+        add("P0430", "Эффективность катализатора ниже порога (ряд 2)", .warning, cat, catFix)
+
+        let evap = ["Плохо закрыта или повреждена крышка топливного бака", "Треснули или отсоединились шланги паров топлива", "Неисправен клапан продувки или вентиляции адсорбера", "Неисправен датчик давления в баке"]
+        let evapFix = ["Плотно затяните крышку бака (до щелчков), при трещинах — замените", "Осмотрите шланги паров топлива и адсорбер", "Проверьте клапан продувки (EVAP purge) и клапан вентиляции", "Сотрите ошибку: если вернулась — поиск утечки дымовым тестом в сервисе"]
+        add("P0440", "Система улавливания паров топлива (EVAP)", .info, evap, evapFix)
+        add("P0441", "EVAP: неправильный поток продувки", .info, evap, evapFix)
+        add("P0442", "EVAP: небольшая утечка", .info, evap, evapFix)
+        add("P0443", "Цепь клапана продувки EVAP", .info, evap, evapFix)
+        add("P0446", "Цепь клапана вентиляции EVAP", .info, evap, evapFix)
+        add("P0455", "EVAP: большая утечка", .info, evap, evapFix)
+        add("P0456", "EVAP: очень малая утечка", .info, evap, evapFix)
+
+        add("P0480", "Цепь управления вентилятором охлаждения 1", .warning,
+            ["Неисправен вентилятор или его реле", "Сгорел предохранитель", "Проводка"],
+            ["Проверьте предохранитель и реле вентилятора", "Подайте напряжение напрямую на вентилятор для проверки", "Замените вентилятор или реле", "Следите за температурой — риск перегрева в пробках"])
+
+        // Скорость / холостой ход / питание
+        add("P0500", "Датчик скорости автомобиля", .warning, circuitCauses, ["Проверьте работу спидометра", "Проверьте разъём и проводку датчика скорости (или ABS-датчиков колёс)"] + circuitFixes.suffix(2))
+        let idle = ["Загрязнён дроссель или регулятор холостого хода", "Подсос воздуха", "Неисправен датчик ДМРВ/MAP/температуры", "Проблемы со свечами и катушками"]
+        let idleFix = ["Очистите дроссель и регулятор холостого хода", "Проверьте вакуумные шланги и впуск на подсосы", "Выполните адаптацию дросселя", "Проверьте свечи и датчики"]
+        add("P0505", "Неисправность системы холостого хода", .warning, idle, idleFix)
+        add("P0506", "Обороты холостого хода ниже нормы", .warning, idle, idleFix)
+        add("P0507", "Обороты холостого хода выше нормы", .warning, idle, idleFix)
+        add("P0520", "Цепь датчика давления масла", .warning, circuitCauses, circuitFixes)
+        add("P0524", "Слишком низкое давление масла", .critical,
+            ["Низкий уровень масла", "Износ масляного насоса или вкладышей", "Неисправный датчик давления масла (реже)", "Забит маслозаборник"],
+            ["Немедленно заглушите двигатель и проверьте уровень масла", "Не ездите, пока не будет подтверждено нормальное давление механическим манометром", "Долейте масло, проверьте утечки", "Замените датчик, если давление в порядке"])
+        add("P0562", "Низкое напряжение бортовой сети", .warning,
+            ["Слабый аккумулятор", "Неисправен генератор или регулятор напряжения", "Окисленные клеммы, плохая масса"],
+            ["Измерьте напряжение на клеммах: заведённый двигатель должен давать 13,5–14,7 В", "Очистите и затяните клеммы, проверьте массу", "Проверьте ремень и генератор", "Проверьте аккумулятор"])
+        add("P0563", "Высокое напряжение бортовой сети", .warning,
+            ["Неисправен регулятор напряжения генератора", "Проблемы с аккумулятором"],
+            ["Измерьте напряжение при работающем двигателе (норма до ~14,7 В)", "Замените реле-регулятор или генератор", "Высокое напряжение вредит электронике — не затягивайте"])
+        add("P0571", "Цепь выключателя стоп-сигнала", .info,
+            ["Неисправен выключатель педали тормоза", "Не работают стоп-сигналы", "Регулировка выключателя сбита"],
+            ["Проверьте, горят ли стоп-сигналы", "Отрегулируйте или замените выключатель педали тормоза", "Проверьте предохранитель"])
+
+        // Блок управления
+        add("P0600", "Ошибка связи внутри блока управления", .warning,
+            ["Проблемы CAN-шины", "Неисправен блок управления", "Проводка, питание, масса"],
+            ["Проверьте питание и массу блока управления", "Проверьте аккумулятор и клеммы", "При повторении — диагностика блока в сервисе"])
+        add("P0601", "Ошибка памяти блока управления (контрольная сумма)", .warning,
+            ["Сбой памяти блока управления", "Просадка питания при запуске", "Неудачная прошивка/чип-тюнинг"],
+            ["Сотрите ошибку и проверьте, вернётся ли она", "Проверьте аккумулятор и массу", "При повторении — прошивка или замена блока"])
+        add("P0606", "Ошибка процессора блока управления", .critical,
+            ["Неисправен блок управления", "Проблемы питания или массы"],
+            ["Проверьте питание, массу и аккумулятор", "Обратитесь в сервис: часто требуется ремонт или замена блока"])
+        add("P0638", "Электронный дроссель: диапазон управления", .warning, tps, tpsFix)
+
+        // Трансмиссия
+        add("P0700", "Ошибка системы управления трансмиссией", .warning,
+            ["Любая неисправность АКПП: блок управления коробкой сохранил свой код"],
+            ["Считайте коды именно блока АКПП (нужен сканер с доступом к TCM)", "Проверьте уровень и состояние масла в коробке", "Обратитесь в сервис"])
+        add("P0715", "Датчик входной скорости трансмиссии", .warning, circuitCauses, ["Проверьте уровень и состояние масла в АКПП"] + circuitFixes)
+        add("P0720", "Датчик выходной скорости трансмиссии", .warning, circuitCauses, ["Проверьте уровень и состояние масла в АКПП"] + circuitFixes)
+        add("P0730", "Неверное передаточное число", .warning,
+            ["Низкий уровень или плохое состояние масла АКПП", "Износ фрикционов, проскальзывание", "Неисправные соленоиды"],
+            ["Проверьте уровень и состояние масла АКПП", "Не эксплуатируйте с проскальзыванием: износ ускоряется", "Диагностика коробки в сервисе"])
+        add("P0740", "Цепь муфты блокировки гидротрансформатора", .warning,
+            ["Неисправен соленоид блокировки", "Грязное масло АКПП", "Износ гидротрансформатора"],
+            ["Замените масло и фильтр АКПП", "Проверьте соленоид блокировки", "Диагностика в сервисе"])
+        add("P0750", "Соленоид переключения передач A", .warning,
+            ["Неисправен соленоид", "Грязное масло АКПП или забитый фильтр", "Проводка"],
+            ["Проверьте уровень и состояние масла", "Замените масло и фильтр", "Проверьте или замените соленоид"])
+
+        // P2xxx
+        add("P2002", "Эффективность сажевого фильтра (DPF) ниже порога", .warning,
+            ["DPF забит сажей", "Неудачные регенерации (много коротких поездок)", "Неисправны датчики давления/температуры DPF"],
+            ["Совершите поездку 20–30 минут на высокой скорости для принудительной регенерации", "Проверьте уровень масла (при разбавлении топливом — устраните причину)", "Проверьте датчики DPF", "При необходимости — принудительная регенерация или чистка в сервисе"])
+        add("P2101", "Цепь привода электронного дросселя", .warning, tps, tpsFix)
+        add("P2135", "Рассогласование сигналов датчиков дросселя / педали", .warning, tps, tpsFix)
+        add("P2279", "Подсос воздуха во впускной системе", .warning,
+            ["Трещины гофры или патрубков впуска", "Неплотно закрыт клапан продувки или вентиляции картера"],
+            ["Осмотрите весь впускной тракт на трещины", "Проверьте патрубки и хомуты", "Проверьте систему вентиляции картера"])
+
+        // Связь
+        let net = ["Низкое напряжение аккумулятора", "Обрыв или замыкание проводов шины CAN", "Неисправен один из блоков управления на шине", "Окисленные разъёмы"]
+        let netFix = ["Проверьте аккумулятор и клеммы", "Проверьте разъёмы и проводку шины CAN", "Определите, какой блок не отвечает (нужен сканер с доступом ко всем блокам)", "Обратитесь в сервис — сетевые неисправности сложно искать вручную"]
+        add("U0073", "Шина связи CAN отключена (Bus Off)", .warning, net, netFix)
+        add("U0100", "Потеряна связь с блоком управления двигателем (ECM)", .warning, net, netFix)
+        add("U0101", "Потеряна связь с блоком управления трансмиссией (TCM)", .warning, net, netFix)
+        add("U0121", "Потеряна связь с блоком ABS", .warning, net, netFix)
+        add("U0140", "Потеряна связь с блоком кузовной электроники (BCM)", .warning, net, netFix)
+
+        // Шасси
+        let wheels: [(String, String)] = [("C0035", "левое переднее"), ("C0040", "правое переднее"), ("C0045", "левое заднее"), ("C0050", "правое заднее")]
+        for (code, pos) in wheels {
+            add(code, "Датчик скорости колеса ABS: \(pos) (для большинства марок)", .warning,
+                ["Загрязнён или повреждён датчик ABS", "Повреждён кольцевой магнитный / зубчатый ротор (на ступице)", "Обрыв проводки (часто у колеса)"],
+                ["Проверьте, не загорелись ли лампы ABS/ESP — система может не работать", "Осмотрите датчик и ротор, очистите от грязи", "Проверьте проводку и разъём около колеса", "Замените датчик; тормоза остаются рабочими, но без ABS"])
+        }
+        return t
+    }()
+}
