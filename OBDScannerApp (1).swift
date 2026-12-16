@@ -2758,6 +2758,82 @@ struct ECUScanReportView: View {
     }
 }
 
+
+struct WK2CatalogEntry: Identifiable {
+    let id: String
+    let title: String
+    let module: String
+    let category: String
+    let details: String
+    let availability: String
+    let caution: String
+}
+
+enum WK2CatalogData {
+    static let entries: [WK2CatalogEntry] = [
+        .init(id: "cfg-headlamp-threshold", title: "Порог автоматического включения фар", module: "BCM", category: "Конфигурация освещения", details: "Настройка порога автоматического включения света; фактические пункты зависят от версии BCM и рынка.", availability: "Заявлено для WK2 2014–2022 в перечне функций диагностического ПО; проверить конкретный BCM.", caution: "Не менять параметры светотехники без проверки местных требований."),
+        .init(id: "cfg-rear-lights-region", title: "Конфигурация задних фонарей EU / US", module: "BCM", category: "Конфигурация освещения", details: "Региональная логика комбинированных задних фонарей.", availability: "Пункт конфигурации опубликован для WK2; применимость зависит от фонарей, проводки и рынка.", caution: "После проверки требуется контроль всех стоп-сигналов и указателей поворота."),
+        .init(id: "cfg-front-fog-dropout", title: "Отключение передних ПТФ при дальнем свете", module: "BCM", category: "Конфигурация освещения", details: "Параметр логики передних противотуманных фар при включении дальнего света.", availability: "Пункт конфигурации опубликован для WK2; проверить наличие ПТФ и версию BCM.", caution: "Соблюдать местные правила использования световых приборов."),
+        .init(id: "cfg-rear-fog", title: "Конфигурация заднего противотуманного фонаря", module: "BCM", category: "Конфигурация освещения", details: "Региональная конфигурация заднего противотуманного фонаря.", availability: "Пункт конфигурации опубликован для WK2; оборудование и проводка обязательны.", caution: "Не включать параметр, если фонарь и цепь физически отсутствуют."),
+        .init(id: "cfg-mirrors", title: "Конфигурация зеркал", module: "BCM / DDM / PDM", category: "Комфорт и кузов", details: "Параметры функций зеркал; доступные пункты зависят от установленных зеркал и дверных модулей.", availability: "Категория заявлена для WK2; конкретные опции зависят от комплектации.", caution: "Сверять с фактически установленными зеркалами и их номерами деталей."),
+        .init(id: "cfg-tire-circumference", title: "Размер шин / окружность колеса", module: "ABS / BCM (зависит от процедуры)", category: "Шасси", details: "Коррекция размера колеса для корректной работы расчёта скорости и связанных систем.", availability: "Процедура заявлена для WK2; точный пункт зависит от диагностического ПО и конфигурации.", caution: "Неверное значение влияет на спидометр, ABS/ESP и ParkSense. Нужен точный размер шин."),
+        .init(id: "cfg-seatbelt-reminder", title: "Напоминание о ремне безопасности", module: "IPC / ORC / BCM (зависит от реализации)", category: "Комфорт", details: "В некоторых инструментах доступен параметр напоминания о ремне.", availability: "Параметр перечислен для WK2, но наличие и расположение зависят от рынка и модулей.", caution: "Не отключать напоминания и системы пассивной безопасности; в приложении только справочная запись."),
+        .init(id: "cfg-headlamps", title: "Конфигурация типа головного света", module: "BCM", category: "Конфигурация освещения", details: "Выбор конфигурации штатных фар и соответствующих выходов BCM.", availability: "Пункт конфигурации заявлен для WK2; требуется совпадение с установленными фарами и проводкой.", caution: "Ошибочная конфигурация может вызвать отказ или некорректную работу освещения."),
+        .init(id: "cfg-drl", title: "Дневные ходовые огни (DRL)", module: "BCM", category: "Конфигурация освещения", details: "Параметры DRL: наличие, расположение и режимы — если доступны в конкретной версии BCM.", availability: "Возможности настройки описаны для WK2; точный список параметров зависит от комплектации.", caution: "Проверить соответствие светотехники и требованиям страны регистрации."),
+        .init(id: "cfg-drl-dropout", title: "Логика отключения DRL", module: "BCM", category: "Конфигурация освещения", details: "Параметры отключения дневных ходовых огней в отдельных режимах.", availability: "Указано среди функций программирования WK2; конкретный пункт необходимо подтвердить сканированием.", caution: "Не использовать неподтверждённые значения."),
+        .init(id: "cfg-rear-camera", title: "Конфигурация камеры заднего вида", module: "BCM / RADIO / PTS", category: "Мультимедиа и парковка", details: "Параметр присутствия камеры заднего вида при наличии установленного оборудования.", availability: "Возможность программирования упоминается для WK2; проверить комплектацию и совместимость головного устройства.", caution: "Не активировать без камеры, проводки и совместимого блока."),
+        .init(id: "cfg-front-camera", title: "Конфигурация передней камеры", module: "BCM / RADIO / PTS", category: "Мультимедиа и парковка", details: "Параметр передней камеры, если такая камера и поддерживающие её модули установлены.", availability: "Указано в перечне возможностей JScan для WK2; не означает, что оборудование есть на автомобиле.", caution: "Требуется физически установленная камера и совместимые модули."),
+        .init(id: "proc-abs-init", title: "Инициализация ABS", module: "ABS", category: "Сервисные процедуры", details: "Сервисная процедура инициализации ABS.", availability: "Процедура перечислена для WK2; выполнять только при наличии соответствующего запроса ремонта.", caution: "Работы с тормозной системой — только по сервисной процедуре и после проверки ошибок."),
+        .init(id: "proc-abs-bleed", title: "Прокачка ABS", module: "ABS", category: "Сервисные процедуры", details: "Управляемая диагностическим прибором процедура прокачки гидравлического блока ABS.", availability: "Процедура перечислена для WK2; зависит от версии ABS и инструмента.", caution: "Не заменяет правильную механическую прокачку. Критически важна безопасность тормозов."),
+        .init(id: "proc-hvac-cal", title: "Калибровка заслонок климатической установки", module: "HVAC", category: "Сервисные процедуры", details: "Калибровка исполнительных механизмов климатической установки.", availability: "Процедура перечислена для WK2; зависит от установленного HVAC-модуля.", caution: "Запускать после ремонта/замены компонентов или при соответствующей неисправности."),
+        .init(id: "proc-ipc-selftest", title: "Самотестирование приборной панели", module: "IPC", category: "Сервисные процедуры", details: "Диагностический тест комбинации приборов.", availability: "Процедура перечислена для WK2; поддержка зависит от версии IPC.", caution: "Тест не является активацией скрытой функции."),
+        .init(id: "proc-pcm-throttle", title: "Обучение электронной дроссельной заслонки", module: "PCM", category: "Сервисные процедуры", details: "Процедура обучения ETC / педали акселератора.", availability: "Процедура перечислена для WK2; выполнять только при предусмотренных условиях.", caution: "Не запускать как эксперимент; следовать сервисному руководству."),
+        .init(id: "proc-pcm-camcrank", title: "Синхронизация датчиков коленвала и распредвала", module: "PCM", category: "Сервисные процедуры", details: "Процедура Cam/Crank Relearn после соответствующих ремонтных работ.", availability: "Процедура перечислена для WK2; применимость зависит от PCM и двигателя.", caution: "Не является тюнингом мощности и не должна запускаться без причины."),
+        .init(id: "proc-8hp-quicklearn", title: "Быстрое обучение АКПП ZF 8HP", module: "TCM", category: "Сервисные процедуры", details: "Процедура Quick Learn адаптаций трансмиссии.", availability: "Перечислена для WK2; конкретная коробка и поддержка сканера должны быть подтверждены.", caution: "Не сбрасывать адаптации без диагностического основания и правильных условий."),
+        .init(id: "proc-dtcm-adaptives", title: "Сброс адаптаций раздаточной коробки", module: "DTCM", category: "Сервисные процедуры", details: "Сервисный сброс адаптаций модуля управления полным приводом.", availability: "Перечислен для WK2; зависит от установленной системы 4WD и DTCM.", caution: "Сначала определить точную раздаточную коробку и устранить активные неисправности."),
+        .init(id: "proc-elsd-quicklearn", title: "Обучение электронного дифференциала ELSD", module: "ELSD", category: "Сервисные процедуры", details: "Quick Learn / системный тест ELSD.", availability: "Только если автомобиль оборудован соответствующим ELSD-модулем; для всех WK2 3.6 не предполагается.", caution: "Не применять к автомобилю без подтверждённого ELSD."),
+        .init(id: "proc-eps-compensation", title: "Сброс компенсации увода рулевого управления", module: "EPS", category: "Сервисные процедуры", details: "Сервисная процедура EPS Clear Steering Pull Compensation.", availability: "Перечислена для WK2; зависит от версии EPS и условий после ремонта.", caution: "Не заменяет проверку углов установки колёс и подвески.")
+    ]
+}
+
+struct WK2VehicleCatalogView: View {
+    @State private var selectedCategory = "Все"
+    private let categories = ["Все", "Конфигурация освещения", "Комфорт и кузов", "Шасси", "Комфорт", "Мультимедиа и парковка", "Сервисные процедуры"]
+    private var filtered: [WK2CatalogEntry] {
+        selectedCategory == "Все" ? WK2CatalogData.entries : WK2CatalogData.entries.filter { $0.category == selectedCategory }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Каталог Jeep Grand Cherokee WK2 3.6", subtitle: "2014 · Pentastar V6 · полный привод — справочные профили")
+            Text("В каталоге собраны опубликованные для WK2 пункты конфигурации и сервисные процедуры. Это не полный заводской дамп BCM и не гарантия наличия каждого пункта на конкретной комплектации.")
+                .font(.caption).foregroundStyle(Theme.text2)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(categories, id: \.self) { category in
+                        Button(category) { selectedCategory = category }
+                            .buttonStyle(GhostButtonStyle(color: selectedCategory == category ? Theme.accent : Theme.text2))
+                    }
+                }
+            }
+            Text("Записей в справочном каталоге: \(filtered.count)")
+                .font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
+            ForEach(filtered) { item in
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .top) {
+                        Text(item.title).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                        Spacer()
+                        Pill(text: item.module, color: Theme.accent)
+                    }
+                    Text(item.details).font(.caption).foregroundStyle(Theme.text2)
+                    Text("Применимость: \(item.availability)").font(.caption2).foregroundStyle(Theme.warn)
+                    Text("Важно: \(item.caution)").font(.caption2).foregroundStyle(Theme.text2)
+                }.card()
+            }
+        }
+    }
+}
+
 // MARK: - Скрытые функции (кодирование по профилям)
 
 enum CodingAction: Identifiable {
@@ -2873,7 +2949,8 @@ struct CodingView: View {
             Text("Важно: это предварительное обнаружение, а не полный опрос всех модулей автомобиля. Отсутствие ответа не доказывает, что блока нет: адреса и протоколы зависят от марки и модели.")
                 .font(.caption).foregroundStyle(Theme.text2).card()
 
-            SectionHeader(title: "Каталог совместимости", subtitle: "Сопоставление профилей с данными автомобиля")
+            WK2VehicleCatalogView()
+            SectionHeader(title: "Каталог пользовательских профилей", subtitle: "Сопоставление импортированных профилей с данными автомобиля")
             CompatibilityCatalogView()
             SectionHeader(title: "Ваши функции")
             if kit.functions.isEmpty {
