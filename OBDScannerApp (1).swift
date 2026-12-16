@@ -2592,6 +2592,42 @@ enum CodingAction: Identifiable {
     }
 }
 
+// MARK: - Идентификация автомобиля для подбора совместимых профилей
+
+struct VehicleIdentityCard: View {
+    @EnvironmentObject var obd: OBDService
+    @AppStorage("vehicle.make") private var make = ""
+    @AppStorage("vehicle.model") private var model = ""
+    @AppStorage("vehicle.year") private var year = ""
+    @AppStorage("vehicle.engine") private var engine = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Автомобиль", subtitle: "Данные для точного подбора профилей кодирования")
+            HStack {
+                Image(systemName: "barcode.viewfinder").foregroundStyle(Theme.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("VIN с автомобиля").font(.caption).foregroundStyle(Theme.text2)
+                    Text(obd.vin.isEmpty ? "Не считан — проверьте поддержку Mode 09 PID 02" : obd.vin)
+                        .font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                        .foregroundStyle(obd.vin.isEmpty ? Theme.warn : .white)
+                        .textSelection(.enabled)
+                }
+                Spacer()
+            }
+            TextField("Марка", text: $make).fieldStyle()
+            TextField("Модель / поколение", text: $model).fieldStyle()
+            HStack(spacing: 10) {
+                TextField("Год выпуска", text: $year).keyboardType(.numberPad).fieldStyle()
+                TextField("Двигатель / объём", text: $engine).fieldStyle()
+            }
+            Text("VIN считывается автоматически при подключении, если автомобиль и адаптер поддерживают стандартный запрос. Марку, модель, год и двигатель проверьте и заполните вручную: один VIN не гарантирует точное определение комплектации или установленных блоков.")
+                .font(.caption).foregroundStyle(Theme.text2)
+        }
+        .card()
+    }
+}
+
 struct CodingView: View {
     @EnvironmentObject var obd: OBDService
     @EnvironmentObject var kit: ServiceKit
@@ -2605,6 +2641,7 @@ struct CodingView: View {
         RiskGate(title: "Скрытые функции") {
             KitStatus()
             if !obd.isConnected { NeedConnection() }
+            VehicleIdentityCard()
             SafetyNote()
 
             Label {
