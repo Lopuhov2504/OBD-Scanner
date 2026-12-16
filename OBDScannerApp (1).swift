@@ -2613,6 +2613,46 @@ struct CodingView: View {
             } icon: { Image(systemName: "info.circle").foregroundStyle(Theme.accent) }
             .card()
 
+            SectionHeader(title: "Автоматическое обнаружение блоков")
+            Text("Поиск выполняется в режиме чтения: приложение проверяет стандартные UDS/CAN-адреса 7E0–7E7 и не отправляет команды изменения настроек.")
+                .font(.footnote).foregroundStyle(Theme.text2).card()
+            Button {
+                Task { await kit.scanECUs(obd: obd) }
+            } label: {
+                Label(kit.busyText == nil ? "Найти доступные блоки" : "Выполняется поиск…", systemImage: "antenna.radiowaves.left.and.right")
+            }
+            .buttonStyle(GlowButtonStyle()).dim(blocked)
+            if !kit.foundECUs.isEmpty {
+                ForEach(kit.foundECUs) { ecu in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("ECU \(ecu.request) → \(ecu.response)")
+                                .font(.headline).foregroundStyle(.white)
+                            Spacer()
+                            Pill(text: "Ответил", color: Theme.ok)
+                        }
+                        Button {
+                            Task { await kit.readECUInfo(request: ecu.request, response: ecu.response, obd: obd) }
+                        } label: {
+                            Label("Прочитать идентификаторы", systemImage: "doc.text.magnifyingglass")
+                        }
+                        .buttonStyle(GhostButtonStyle()).dim(blocked)
+                    }.card()
+                }
+            }
+            if !kit.ecuInfo.isEmpty {
+                SectionHeader(title: "Идентификаторы последнего блока")
+                ForEach(kit.ecuInfo) { item in
+                    HStack(alignment: .top) {
+                        Text(item.title).foregroundStyle(Theme.text2)
+                        Spacer(minLength: 12)
+                        Text(item.value).foregroundStyle(.white).multilineTextAlignment(.trailing)
+                    }.font(.caption).card()
+                }
+            }
+            Text("Важно: это предварительное обнаружение, а не полный опрос всех модулей автомобиля. Отсутствие ответа не доказывает, что блока нет: адреса и протоколы зависят от марки и модели.")
+                .font(.caption).foregroundStyle(Theme.text2).card()
+
             SectionHeader(title: "Ваши функции")
             if kit.functions.isEmpty {
                 Text("Пока нет профилей. Добавьте вручную или импортируйте.")
