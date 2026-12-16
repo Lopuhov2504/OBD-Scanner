@@ -1526,6 +1526,153 @@ struct BLEListView: View {
     }
 }
 
+// MARK: AI Mechanic — локальный предварительный анализ
+
+struct AIMechanicView: View {
+    @EnvironmentObject var obd: OBDService
+    @State private var symptoms = Set<String>()
+    @State private var extraNotes = ""
+
+    private let symptomOptions = [
+        "Двигатель троит / вибрирует",
+        "Плохо заводится",
+        "Потеря мощности",
+        "Повышенный расход топлива",
+        "Дым из выхлопа",
+        "Перегрев двигателя",
+        "Плавают обороты",
+        "АКПП переключается с рывками",
+        "Посторонний шум"
+    ]
+
+    private var sortedCodes: [DTC] {
+        obd.codes.sorted { $0.code < $1.code }
+    }
+
+    private var uniqueCauses: [String] {
+        Array(Set(sortedCodes.flatMap { $0.info.causes })).sorted()
+    }
+
+    private var uniqueChecks: [String] {
+        Array(Set(sortedCodes.flatMap { $0.info.fixes })).sorted()
+    }
+
+    private var liveSummary: [(String, String)] {
+        [
+            (0x0C, "Обороты", "об/мин"),
+            (0x0D, "Скорость", "км/ч"),
+            (0x05, "Температура ОЖ", "°C"),
+            (0x42, "Напряжение", "В")
+        ].compactMap { pid, title, unit in
+            guard let value = obd.liveValues[UInt8(pid)] else { return nil }
+            let formatted = pid == 0x0C ? String(format: "%.0f", value) : String(format: "%.1f", value)
+            return (title, "\(formatted) \(unit)")
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            SectionHeader(title: "AI Mechanic", subtitle: "Предварительный анализ кодов, симптомов и доступных датчиков")
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Что беспокоит?", systemImage: "waveform.path.ecg")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                ForEach(symptomOptions, id: \.self) { item in
+                    Button {
+                        if symptoms.contains(item) { symptoms.remove(item) }
+                        else { symptoms.insert(item) }
+                    } label: {
+                        HStack(spacing: 9) {
+                            Image(systemName: symptoms.contains(item) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(symptoms.contains(item) ? Theme.accent : Theme.text2)
+                            Text(item).font(.subheadline).foregroundStyle(.white)
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                TextField("Дополнительные наблюдения (необязательно)", text: $extraNotes, axis: .vertical)
+                    .lineLimit(2...4)
+                    .fieldStyle()
+            }
+            .card()
+
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Результат анализа", systemImage: "sparkles")
+                    .font(.headline).foregroundStyle(Theme.accent)
+                if !obd.hasScanned {
+                    Text("Сначала выполните сканирование ошибок. Анализ станет точнее, если также подключить мониторинг датчиков.")
+                        .font(.subheadline).foregroundStyle(Theme.text2)
+                } else if sortedCodes.isEmpty {
+                    Text("Коды неисправностей не обнаружены. Это не гарантирует отсутствие проблем: стандартный OBD-II может не видеть ошибки отдельных блоков и механические неисправности.")
+                        .font(.subheadline).foregroundStyle(.white)
+                } else {
+                    Text("Обнаружено кодов: \(sortedCodes.count)")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    ForEach(sortedCodes) { code in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(code.code).font(.system(.subheadline, design: .monospaced).bold())
+                                    .foregroundStyle(code.info.severity.color)
+                                Text(code.info.title).font(.subheadline).foregroundStyle(.white)
+                            }
+                            Text("Статус: \(code.kind.title)")
+                                .font(.caption).foregroundStyle(Theme.text2)
+                            Text("Возможные причины: \(code.info.causes.prefix(3).joined(separator: "; "))")
+                                .font(.caption).foregroundStyle(Theme.text2)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+
+                if !symptoms.isEmpty {
+                    SectionHeader(title: "Указанные симптомы")
+                    Text(symptoms.sorted().joined(separator: " • "))
+                        .font(.subheadline).foregroundStyle(.white)
+                }
+                if !extraNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("Комментарий: \(extraNotes)")
+                        .font(.subheadline).foregroundStyle(Theme.text2)
+                }
+                if !uniqueCauses.isEmpty {
+                    SectionHeader(title: "На что обратить внимание")
+                    ForEach(uniqueCauses.prefix(8), id: \.self) { cause in
+                        Label(cause, systemImage: "magnifyingglass")
+                            .font(.subheadline).foregroundStyle(.white.opacity(0.9))
+                    }
+                }
+                if !uniqueChecks.isEmpty {
+                    SectionHeader(title: "Рекомендуемая последовательность проверок")
+                    ForEach(Array(uniqueChecks.prefix(8).enumerated()), id: \.offset) { index, check in
+                        HStack(alignment: .top, spacing: 9) {
+                            Text("\(index + 1)").font(.caption.bold()).foregroundStyle(.white)
+                                .frame(width: 23, height: 23)
+                                .background(Theme.gradient, in: Circle())
+                            Text(check).font(.subheadline).foregroundStyle(.white.opacity(0.92))
+                        }
+                    }
+                }
+                if !liveSummary.isEmpty {
+                    SectionHeader(title: "Последние доступные параметры")
+                    ForEach(liveSummary, id: \.0) { item in
+                        HStack {
+                            Text(item.0).foregroundStyle(Theme.text2)
+                            Spacer()
+                            Text(item.1).foregroundStyle(.white).font(.subheadline.monospacedDigit())
+                        }
+                    }
+                }
+                Text("Важно: это локальная экспертная подсказка по имеющимся данным, а не облачная ИИ-диагностика и не окончательный диагноз. Причины являются гипотезами. Перед заменой деталей выполните проверки по документации производителя. При перегреве, падении давления масла, сильной вибрации или мигающем Check Engine остановитесь в безопасном месте.")
+                    .font(.caption).foregroundStyle(Theme.text2)
+                    .padding(.top, 4)
+            }
+            .card()
+        }
+    }
+}
+
 // MARK: Вкладка «Ошибки»
 
 struct DiagnosticsView: View {
@@ -1565,6 +1712,7 @@ struct DiagnosticsView: View {
                         scanButton
                         messages
                         if obd.hasScanned { results }
+                        AIMechanicView()
                         historySection
                     }
                     .padding(.horizontal, 18)
