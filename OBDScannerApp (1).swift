@@ -74,7 +74,7 @@ enum Severity: Int, Comparable {
     }
 }
 
-enum DTCKind: String, CaseIterable, Identifiable {
+enum DTCKind: String, CaseIterable, Identifiable, Codable {
     case stored, pending, permanent
     var id: String { rawValue }
     var title: String {
