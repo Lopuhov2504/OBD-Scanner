@@ -2805,8 +2805,10 @@ struct WK2VehicleCatalogView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "Каталог Jeep Grand Cherokee WK2 3.6", subtitle: "2014 · Pentastar V6 · полный привод — справочные профили")
-            Text("В каталоге собраны опубликованные для WK2 пункты конфигурации и сервисные процедуры. Это не полный заводской дамп BCM и не гарантия наличия каждого пункта на конкретной комплектации.")
+            SectionHeader(title: "Каталог Jeep Grand Cherokee WK2 3.6", subtitle: "2014 · Pentastar V6 · все комплектации и варианты привода")
+            Text("Охват каталога: Laredo, Laredo E, Limited, Overland и Summit; версии 4x2 и 4x4. SRT исключена: для неё штатно используется двигатель 6.4 V8, а не 3.6 Pentastar. Записи общие для платформы WK2, но фактическая доступность каждого пункта определяется установленными блоками, опциями, рынком и конфигурацией автомобиля.")
+                .font(.caption).foregroundStyle(Theme.text2)
+            Text("Каталог содержит опубликованные пункты конфигурации и сервисные процедуры. Это не полный заводской дамп BCM и не гарантия наличия каждого пункта на конкретном автомобиле. Опциональное оборудование (камеры, ACC, пневмоподвеска, аудиосистема и др.) отмечается как условие применимости, а не как гарантированно установленное.")
                 .font(.caption).foregroundStyle(Theme.text2)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
