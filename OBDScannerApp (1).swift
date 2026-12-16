@@ -140,6 +140,14 @@ enum LinkKind: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+struct FreezeFrameItem: Identifiable {
+    let pid: UInt8
+    let title: String
+    let value: Double
+    let unit: String
+    var id: UInt8 { pid }
+}
+
 struct LiveSample: Identifiable {
     let id = UUID()
     let pid: UInt8
@@ -442,6 +450,7 @@ final class OBDService: ObservableObject {
     @Published var liveRunning = false
     @Published var liveValues: [UInt8: Double] = [:]
     @Published var liveSamples: [LiveSample] = []
+    @Published var freezeFrame: [FreezeFrameItem] = []
 
     private var transport: OBDTransport?
     private var isCAN = true
@@ -811,6 +820,65 @@ final class OBDService: ObservableObject {
         } else {
             unsupported.insert(pid.pid)
         }
+    }
+
+    // MARK: Freeze Frame (Mode 02, frame 00)
+
+    func readFreezeFrame() async throws {
+        guard isConnected else { throw OBDError.notConnected }
+        stopLive()
+        isWorking = true
+        defer { isWorking = false }
+        try await exclusive {
+            var items: [FreezeFrameItem] = []
+            // Стандартные OBD-II параметры, которые могут присутствовать в стоп-кадре.
+            for pid in LivePID.all {
+                let request = String(format: "02%02X00", pid.pid)
+                guard let raw = try? await command(request, timeout: 4) else { continue }
+                for payload in payloads(from: raw) {
+                    guard payload.count >= 4, payload[0] == 0x42,
+                          payload[1] == pid.pid, payload[2] == 0x00 else { continue }
+                    if let value = pid.decode(Array(payload.dropFirst(3))) {
+                        items.append(FreezeFrameItem(pid: pid.pid, title: pid.name, value: value, unit: pid.unit))
+                    }
+                }
+            }
+            freezeFrame = items
+            if items.isEmpty {
+                infoMessage = "ЭБУ не предоставил данные Freeze Frame для стандартных PID. Это не означает отсутствие стоп-кадра в производительских блоках."
+            } else {
+                infoMessage = "Получено параметров Freeze Frame: \\(items.count)."
+            }
+        }
+    }
+
+    // MARK: PDF-отчёт диагностики
+
+    func makeDiagnosticPDF() throws -> URL {
+        let page = CGRect(x: 0, y: 0, width: 595, height: 842)
+        let renderer = UIGraphicsPDFRenderer(bounds: page)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("OBD-Scanner-Report-\\(Int(Date().timeIntervalSince1970)).pdf")
+        let paragraphs = reportText.components(separatedBy: "\\n")
+        try renderer.writePDF(to: url) { context in
+            var y: CGFloat = 48
+            context.beginPage()
+            let titleAttrs: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 20), .foregroundColor: UIColor(red: 0, green: 0.55, blue: 0.68, alpha: 1)]
+            let bodyAttrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 10), .foregroundColor: UIColor.darkText]
+            ("OBD SCANNER • DIAGNOSTIC REPORT" as NSString).draw(at: CGPoint(x: 42, y: y), withAttributes: titleAttrs)
+            y += 42
+            for paragraph in paragraphs {
+                let text = paragraph.isEmpty ? " " : paragraph
+                let rect = (text as NSString).boundingRect(with: CGSize(width: 510, height: 10_000), options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: bodyAttrs, context: nil)
+                let height = max(14, ceil(rect.height) + 4)
+                if y + height > page.height - 48 {
+                    context.beginPage()
+                    y = 48
+                }
+                (text as NSString).draw(in: CGRect(x: 42, y: y, width: 510, height: height), withAttributes: bodyAttrs)
+                y += height
+            }
+        }
+        return url
     }
 
     // MARK: Экспорт показаний Live Data
@@ -1754,6 +1822,8 @@ struct AIMechanicView: View {
 struct DiagnosticsView: View {
     @EnvironmentObject var obd: OBDService
     @State private var confirmClear = false
+    @State private var pdfURL: URL?
+    @State private var freezeLoading = false
 
     private var worst: Severity? { obd.codes.map { $0.info.severity }.max() }
 
@@ -1788,6 +1858,7 @@ struct DiagnosticsView: View {
                         scanButton
                         messages
                         if obd.hasScanned { results }
+                        freezeFrameSection
                         AIMechanicView()
                         historySection
                     }
@@ -1801,6 +1872,36 @@ struct DiagnosticsView: View {
                 Button("Отмена", role: .cancel) {}
             } message: {
                 Text("Вместе с кодами сотрутся данные «стоп-кадра». Сначала сохраните отчёт. Зажигание включено, двигатель заглушен.")
+            }
+        }
+    }
+
+    private var freezeFrameSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Freeze Frame", subtitle: "Параметры в момент фиксации ошибки — Mode 02")
+            Button {
+                Task {
+                    freezeLoading = true
+                    await obd.readFreezeFrame()
+                    freezeLoading = false
+                }
+            } label: {
+                HStack {
+                    if freezeLoading { ProgressView().tint(.white) }
+                    else { Image(systemName: "camera.metering.center.weighted") }
+                    Text(freezeLoading ? "Чтение стоп-кадра…" : "Считать Freeze Frame")
+                }
+            }
+            .buttonStyle(GlowButtonStyle())
+            .disabled(!obd.isConnected || freezeLoading || obd.isWorking)
+            if !obd.freezeFrame.isEmpty {
+                ForEach(obd.freezeFrame) { item in
+                    InfoRow(title: item.title, value: String(format: "%.1f %@", item.value, item.unit))
+                }
+                .card()
+            }
+            if let message = obd.infoMessage, !message.isEmpty {
+                Text(message).font(.caption).foregroundStyle(Theme.text2)
             }
         }
     }
@@ -1922,9 +2023,22 @@ struct DiagnosticsView: View {
             }
             SectionHeader(title: "Действия")
             ShareLink(item: obd.reportText) {
-                Label("Поделиться отчётом", systemImage: "square.and.arrow.up")
+                Label("Поделиться текстовым отчётом", systemImage: "square.and.arrow.up")
             }
             .buttonStyle(GhostButtonStyle())
+            Button {
+                do { pdfURL = try obd.makeDiagnosticPDF() }
+                catch { obd.lastError = "Не удалось создать PDF: \\(error.localizedDescription)" }
+            } label: {
+                Label("Создать PDF-отчёт", systemImage: "doc.richtext")
+            }
+            .buttonStyle(GhostButtonStyle())
+            if let pdfURL {
+                ShareLink(item: pdfURL) {
+                    Label("Поделиться PDF", systemImage: "square.and.arrow.up.fill")
+                }
+                .buttonStyle(GlowButtonStyle())
+            }
             Button { confirmClear = true } label: {
                 Label("Стереть ошибки и сбросить Check Engine", systemImage: "trash")
             }
