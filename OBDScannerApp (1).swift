@@ -1946,6 +1946,7 @@ final class ServiceKit: ObservableObject {
     @Published var calibItems: [InfoItem] = []
     @Published var foundECUs: [ECUAddress] = []
     @Published var ecuInfo: [InfoItem] = []
+    @Published var ecuInfoByAddress: [String: [InfoItem]] = [:]
 
     @Published var dumpProgress = 0.0
     @Published var dumpBytes = 0
@@ -2071,6 +2072,7 @@ final class ServiceKit: ObservableObject {
                 }
             }
             self.ecuInfo = items
+            self.ecuInfoByAddress[r] = items
             return items.isEmpty ? "Блок не отдал стандартные идентификаторы (многие блоки закрывают их)." : nil
         }
     }
@@ -2658,6 +2660,103 @@ struct CompatibilityCatalogView: View {
     }
 }
 
+
+struct ECUProfileMatchView: View {
+    @EnvironmentObject var kit: ServiceKit
+    let ecu: ECUAddress
+
+    private var items: [InfoItem] { kit.ecuInfoByAddress[ecu.request] ?? [] }
+    private var partNumber: String? {
+        items.first(where: { $0.title == "Номер детали (производитель)" })?.value
+    }
+    private var candidates: [(FunctionProfile, String)] {
+        kit.functions.filter {
+            $0.requestID.uppercased() == ecu.request.uppercased()
+                && $0.responseID.uppercased() == ecu.response.uppercased()
+        }.map { profile in
+            guard let required = profile.ecuPartNumber?.nilIfBlank else {
+                return (profile, "Адрес ECU совпадает; номер блока не задан в профиле")
+            }
+            guard let actual = partNumber?.nilIfBlank else {
+                return (profile, "Адрес совпадает; номер ECU ещё не прочитан")
+            }
+            let expected = required.uppercased().filter { $0.isLetter || $0.isNumber }
+            let received = actual.uppercased().filter { $0.isLetter || $0.isNumber }
+            return (profile, !expected.isEmpty && expected == received
+                ? "Номер ECU совпадает" : "Номер ECU не совпадает")
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("Профили для этого блока")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+            if candidates.isEmpty {
+                Text("В каталоге нет профилей с адресом \(ecu.request) → \(ecu.response).")
+                    .font(.caption).foregroundStyle(Theme.text2)
+            } else {
+                ForEach(candidates, id: \.0.id) { profile, result in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(profile.name).font(.caption.weight(.semibold)).foregroundStyle(.white)
+                        Text(result).font(.caption2).foregroundStyle(result == "Номер ECU совпадает" ? Theme.ok : Theme.warn)
+                    }
+                }
+            }
+            Text(items.isEmpty
+                 ? "Идентификаторы этого блока ещё не прочитаны."
+                 : "Прочитано идентификаторов: \(items.count)")
+                .font(.caption2).foregroundStyle(Theme.text2)
+        }
+        .padding(.top, 4)
+    }
+}
+
+struct ECUScanReportView: View {
+    @EnvironmentObject var kit: ServiceKit
+
+    private var exactPartMatches: Int {
+        kit.foundECUs.reduce(0) { count, ecu in
+            let part = kit.ecuInfoByAddress[ecu.request]?
+                .first(where: { $0.title == "Номер детали (производитель)" })?.value
+            guard let actual = part?.uppercased().filter({ $0.isLetter || $0.isNumber }),
+                  !actual.isEmpty else { return count }
+            let matches = kit.functions.filter { profile in
+                guard profile.requestID.uppercased() == ecu.request.uppercased(),
+                      profile.responseID.uppercased() == ecu.response.uppercased(),
+                      let required = profile.ecuPartNumber?.uppercased().filter({ $0.isLetter || $0.isNumber }) else {
+                    return false
+                }
+                return !required.isEmpty && required == actual
+            }
+            return count + matches.count
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionHeader(title: "Отчёт сканирования", subtitle: "Только обнаружение и чтение — без записи в блоки")
+            HStack {
+                Label("Найдено ECU", systemImage: "cpu")
+                Spacer()
+                Text("\(kit.foundECUs.count)").foregroundStyle(.white).bold()
+            }
+            HStack {
+                Label("Профилей в каталоге", systemImage: "doc.text")
+                Spacer()
+                Text("\(kit.functions.count)").foregroundStyle(.white).bold()
+            }
+            HStack {
+                Label("Точные совпадения номера ECU", systemImage: "checkmark.seal")
+                Spacer()
+                Text("\(exactPartMatches)").foregroundStyle(exactPartMatches > 0 ? Theme.ok : Theme.text2).bold()
+            }
+            Text("Совпадение адреса или номера детали само по себе не подтверждает безопасность функции. Перед использованием профиля нужна проверенная документация для конкретной комплектации и версии ПО.")
+                .font(.caption2).foregroundStyle(Theme.text2)
+        }
+        .card()
+    }
+}
+
 // MARK: - Скрытые функции (кодирование по профилям)
 
 enum CodingAction: Identifiable {
@@ -2753,8 +2852,12 @@ struct CodingView: View {
                             Label("Прочитать идентификаторы", systemImage: "doc.text.magnifyingglass")
                         }
                         .buttonStyle(GhostButtonStyle()).dim(blocked)
+                        ECUProfileMatchView(ecu: ecu)
                     }.card()
                 }
+            }
+            if !kit.foundECUs.isEmpty {
+                ECUScanReportView()
             }
             if !kit.ecuInfo.isEmpty {
                 SectionHeader(title: "Идентификаторы последнего блока")
