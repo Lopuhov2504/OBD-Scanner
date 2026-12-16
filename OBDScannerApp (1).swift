@@ -2695,10 +2695,11 @@ struct ECUProfileMatchView: View {
                 Text("В каталоге нет профилей с адресом \(ecu.request) → \(ecu.response).")
                     .font(.caption).foregroundStyle(Theme.text2)
             } else {
-                ForEach(candidates, id: \.0.id) { profile, result in
+                ForEach(Array(candidates.enumerated()), id: \.offset) { entry in
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(profile.name).font(.caption.weight(.semibold)).foregroundStyle(.white)
-                        Text(result).font(.caption2).foregroundStyle(result == "Номер ECU совпадает" ? Theme.ok : Theme.warn)
+                        Text(entry.element.0.name).font(.caption.weight(.semibold)).foregroundStyle(.white)
+                        Text(entry.element.1).font(.caption2)
+                            .foregroundStyle(entry.element.1 == "Номер ECU совпадает" ? Theme.ok : Theme.warn)
                     }
                 }
             }
