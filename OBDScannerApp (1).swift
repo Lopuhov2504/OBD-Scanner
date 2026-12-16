@@ -3002,6 +3002,48 @@ final class ServiceKit: ObservableObject {
         }
     }
 
+    // Jeep WK2: последовательно читает только стандартные диагностические DID с уже найденных адресов.
+    // Это read-only операция; неподдерживаемые идентификаторы пропускаются.
+    func readAllFoundECUIdentifiers(obd: OBDService) async {
+        guard !foundECUs.isEmpty else {
+            message = "Сначала выполните поиск ECU."
+            return
+        }
+        await run("Чтение идентификаторов ECU…") {
+            let dids: [(UInt16, String)] = [
+                (0xF190, "VIN"),
+                (0xF187, "Номер детали (производитель)"),
+                (0xF188, "Номер ПО блока"),
+                (0xF189, "Версия ПО блока"),
+                (0xF18A, "Поставщик"),
+                (0xF18C, "Серийный номер"),
+                (0xF191, "Номер железа (HW)")
+            ]
+            var readable = 0
+            var failures = 0
+            for (index, ecu) in self.foundECUs.enumerated() {
+                self.busyText = "Чтение ECU… \(index + 1)/\(self.foundECUs.count)"
+                do {
+                    var items: [InfoItem] = []
+                    try await obd.withECU(request: ecu.request, response: ecu.response) { () async throws -> Void in
+                        _ = try? await obd.udsRequest([0x10, 0x03])
+                        for (did, title) in dids {
+                            if let bytes = try? await obd.readDID(did), !bytes.isEmpty {
+                                items.append(InfoItem(title: title, value: ServiceKit.text(bytes)))
+                            }
+                        }
+                    }
+                    self.ecuInfoByAddress[ecu.request] = items
+                    if !items.isEmpty { readable += 1 }
+                } catch {
+                    failures += 1
+                }
+            }
+            self.ecuInfo = self.foundECUs.first.flatMap { self.ecuInfoByAddress[$0.request] } ?? []
+            return "Идентификаторы прочитаны: \(readable) из \(self.foundECUs.count) блоков. Ошибок связи: \(failures). Неподдерживаемые DID пропущены."
+        }
+    }
+
     // Jeep WK2: сохраняем только обнаруженные адреса и реально считанные идентификаторы.
     func saveWK2ModuleInventory(obd: OBDService) -> String {
         guard !foundECUs.isEmpty else { return "Сначала выполните поиск ECU 7E0–7E7." }
@@ -3996,6 +4038,14 @@ struct ECUInfoView: View {
             }
 
             if !kit.foundECUs.isEmpty {
+                Button {
+                    Task { await kit.readAllFoundECUIdentifiers(obd: obd) }
+                } label: {
+                    Label("Считать идентификаторы всех найденных блоков", systemImage: "text.magnifyingglass")
+                }
+                .buttonStyle(GlowButtonStyle())
+                .dim(!obd.isConnected || kit.busyText != nil)
+
                 Button {
                     kit.message = kit.saveWK2ModuleInventory(obd: obd)
                 } label: {
