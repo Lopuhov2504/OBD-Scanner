@@ -107,6 +107,25 @@ struct DTC: Identifiable {
     var info: DTCInfo { DTCDatabase.info(for: code) }
 }
 
+struct DiagnosticScanRecord: Identifiable, Codable {
+    let id: UUID
+    let date: Date
+    let vin: String
+    let milOn: Bool
+    let codes: [DiagnosticCodeRecord]
+
+    var issueCount: Int { codes.count }
+    var summary: String {
+        codes.isEmpty ? "Ошибок не обнаружено" : codes.map(\.code).joined(separator: ", ")
+    }
+}
+
+struct DiagnosticCodeRecord: Codable, Identifiable {
+    var id: String { kind.rawValue + code }
+    let code: String
+    let kind: DTCKind
+}
+
 struct BLEDevice: Identifiable, Equatable {
     let id: UUID
     let name: String
@@ -407,6 +426,7 @@ final class OBDService: ObservableObject {
     @Published var reportedCount = 0
     @Published var codes: [DTC] = []
     @Published var hasScanned = false
+    @Published var scanHistory: [DiagnosticScanRecord] = []
     @Published var lastError: String?
     @Published var infoMessage: String?
 
@@ -421,6 +441,20 @@ final class OBDService: ObservableObject {
     private var liveTask: Task<Void, Never>?
     private var unsupported = Set<UInt8>()
     private var busy = false
+    private let scanHistoryKey = "obdscanner.diagnostic.history"
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: scanHistoryKey),
+           let saved = try? JSONDecoder().decode([DiagnosticScanRecord].self, from: data) {
+            scanHistory = saved
+        }
+    }
+
+    private func saveScanHistory() {
+        if let data = try? JSONEncoder().encode(scanHistory) {
+            UserDefaults.standard.set(data, forKey: scanHistoryKey)
+        }
+    }
 
     // MARK: Подключение
 
@@ -687,6 +721,16 @@ final class OBDService: ObservableObject {
                 for c in (try? await readCodes(mode: 0x0A)) ?? [] { found.append(DTC(code: c, kind: .permanent)) }
                 codes = found
                 hasScanned = true
+                let record = DiagnosticScanRecord(
+                    id: UUID(),
+                    date: Date(),
+                    vin: vin,
+                    milOn: milOn,
+                    codes: found.map { DiagnosticCodeRecord(code: $0.code, kind: $0.kind) }
+                )
+                scanHistory.insert(record, at: 0)
+                if scanHistory.count > 50 { scanHistory = Array(scanHistory.prefix(50)) }
+                saveScanHistory()
             }
         } catch {
             lastError = error.localizedDescription
@@ -1521,6 +1565,7 @@ struct DiagnosticsView: View {
                         scanButton
                         messages
                         if obd.hasScanned { results }
+                        historySection
                     }
                     .padding(.horizontal, 18)
                     .padding(.bottom, 120)
@@ -1532,6 +1577,43 @@ struct DiagnosticsView: View {
                 Button("Отмена", role: .cancel) {}
             } message: {
                 Text("Вместе с кодами сотрутся данные «стоп-кадра». Сначала сохраните отчёт. Зажигание включено, двигатель заглушен.")
+            }
+        }
+    }
+
+    private var historySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "История сканирований", subtitle: "Последние 50 проверок сохраняются на этом iPhone")
+            if obd.scanHistory.isEmpty {
+                Label("История появится после первого успешного сканирования", systemImage: "clock")
+                    .font(.footnote).foregroundStyle(Theme.text2).card()
+            } else {
+                ForEach(obd.scanHistory) { record in
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack {
+                            Text(record.date.formatted(date: .abbreviated, time: .shortened))
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                            Spacer()
+                            Pill(text: record.issueCount == 0 ? "Чисто" : "\(record.issueCount) код(а)",
+                                 color: record.issueCount == 0 ? Theme.ok : Theme.warn,
+                                 icon: record.issueCount == 0 ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        }
+                        if !record.vin.isEmpty {
+                            Text("VIN: \(record.vin)").font(.caption.monospaced()).foregroundStyle(Theme.text2)
+                        }
+                        Text(record.summary).font(.caption).foregroundStyle(Theme.text2).lineLimit(2)
+                        Text(record.milOn ? "Check Engine: включён" : "Check Engine: выключен")
+                            .font(.caption2).foregroundStyle(record.milOn ? Theme.warn : Theme.ok)
+                    }
+                    .card(padding: 13)
+                }
+                Button(role: .destructive) {
+                    obd.scanHistory = []
+                    UserDefaults.standard.removeObject(forKey: "obdscanner.diagnostic.history")
+                } label: {
+                    Label("Очистить историю", systemImage: "trash")
+                }
+                .buttonStyle(GhostButtonStyle(color: Theme.bad))
             }
         }
     }
