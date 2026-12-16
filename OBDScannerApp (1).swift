@@ -979,7 +979,7 @@ enum Haptics {
 }
 
 enum AppTab: String, CaseIterable, Identifiable {
-    case connect, errors, live, service
+    case connect, errors, live, service, garage
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -987,6 +987,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .errors: return "Ошибки"
         case .live: return "Датчики"
         case .service: return "Сервис"
+        case .garage: return "Гараж"
         }
     }
     var icon: String {
@@ -995,6 +996,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .errors: return "exclamationmark.triangle"
         case .live: return "gauge.with.dots.needle.67percent"
         case .service: return "wrench.and.screwdriver"
+        case .garage: return "car.2.fill"
         }
     }
 }
@@ -1009,6 +1011,7 @@ struct RootView: View {
             case .errors: DiagnosticsView()
             case .live: LiveDataView()
             case .service: ServiceHomeView()
+            case .garage: GarageView()
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -3691,4 +3694,211 @@ enum DTCDatabase {
         }
         return t
     }()
+}
+
+// MARK: - Гараж пользователя
+
+struct GarageVehicle: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var vin: String
+    var nickname: String
+    var addedAt: Date = Date()
+}
+
+struct GarageView: View {
+    @AppStorage("obdscanner.garage.vehicles") private var savedVehicles = "[]"
+    @State private var vehicles: [GarageVehicle] = []
+    @State private var showingAdd = false
+    @State private var selectedVehicle: GarageVehicle?
+
+    private var decodedVehicles: [GarageVehicle] {
+        guard let data = savedVehicles.data(using: .utf8),
+              let result = try? JSONDecoder().decode([GarageVehicle].self, from: data) else { return [] }
+        return result
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AppBackground()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        ScreenTitle(text: "Мой гараж")
+                        HStack(spacing: 12) {
+                            Image(systemName: "car.2.fill")
+                                .font(.system(size: 28))
+                                .foregroundStyle(Theme.accent)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("\(vehicles.count) автомобилей")
+                                    .font(.title3.bold()).foregroundStyle(.white)
+                                Text("Храните VIN и быстро открывайте карточку автомобиля")
+                                    .font(.caption).foregroundStyle(Theme.text2)
+                            }
+                            Spacer()
+                        }
+                        .card()
+
+                        Button { showingAdd = true } label: {
+                            Label("Добавить автомобиль по VIN", systemImage: "plus.circle.fill")
+                        }
+                        .buttonStyle(GlowButtonStyle())
+
+                        if vehicles.isEmpty {
+                            VStack(spacing: 12) {
+                                Image(systemName: "car.side")
+                                    .font(.system(size: 48)).foregroundStyle(Theme.accent.opacity(0.8))
+                                Text("Гараж пока пуст")
+                                    .font(.headline).foregroundStyle(.white)
+                                Text("Добавьте автомобиль — приложение сохранит его VIN на этом iPhone.")
+                                    .font(.subheadline).multilineTextAlignment(.center)
+                                    .foregroundStyle(Theme.text2)
+                            }
+                            .frame(maxWidth: .infinity).padding(.vertical, 34).card()
+                        } else {
+                            ForEach(vehicles) { vehicle in
+                                Button { selectedVehicle = vehicle } label: {
+                                    HStack(spacing: 14) {
+                                        RoundedRectangle(cornerRadius: 14)
+                                            .fill(Theme.accent.opacity(0.14))
+                                            .frame(width: 58, height: 58)
+                                            .overlay(Image(systemName: "car.side.fill")
+                                                .font(.system(size: 27)).foregroundStyle(Theme.accent))
+                                        VStack(alignment: .leading, spacing: 5) {
+                                            Text(vehicle.nickname.isEmpty ? "Автомобиль" : vehicle.nickname)
+                                                .font(.headline).foregroundStyle(.white)
+                                            Text(vehicle.vin)
+                                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                                .foregroundStyle(Theme.text2).lineLimit(1)
+                                            Text("Нажмите, чтобы открыть карточку")
+                                                .font(.caption2).foregroundStyle(Theme.accent)
+                                        }
+                                        Spacer()
+                                        Image(systemName: "chevron.right").foregroundStyle(Theme.text2)
+                                    }
+                                    .card()
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        delete(vehicle)
+                                    } label: { Label("Удалить из гаража", systemImage: "trash") }
+                                }
+                            }
+                        }
+                        Text("Данные гаража хранятся локально на устройстве. Добавление автомобиля не подключает его к OBD-адаптеру.")
+                            .font(.caption2).foregroundStyle(Theme.text2)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 120)
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .onAppear { vehicles = decodedVehicles }
+            .sheet(isPresented: $showingAdd) {
+                AddGarageVehicleView { vin, nickname in
+                    let cleanVIN = vin.uppercased()
+                    guard !vehicles.contains(where: { $0.vin == cleanVIN }) else { return }
+                    vehicles.append(GarageVehicle(vin: cleanVIN, nickname: nickname))
+                    persist()
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $selectedVehicle) { vehicle in
+                NavigationStack {
+                    ZStack {
+                        AppBackground()
+                        ScrollView {
+                            VStack(spacing: 16) {
+                                VehicleShowcase(vin: vehicle.vin)
+                                    .padding(.top, 16)
+                                Button(role: .destructive) {
+                                    delete(vehicle)
+                                    selectedVehicle = nil
+                                } label: {
+                                    Label("Удалить автомобиль", systemImage: "trash")
+                                        .frame(maxWidth: .infinity).padding()
+                                        .background(Theme.bad.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+                                }
+                                .foregroundStyle(Theme.bad)
+                            }
+                            .padding(.horizontal, 18)
+                        }
+                    }
+                    .navigationTitle(vehicle.nickname.isEmpty ? "Автомобиль" : vehicle.nickname)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Готово") { selectedVehicle = nil }
+                                .foregroundStyle(Theme.accent)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func persist() {
+        guard let data = try? JSONEncoder().encode(vehicles),
+              let string = String(data: data, encoding: .utf8) else { return }
+        savedVehicles = string
+    }
+
+    private func delete(_ vehicle: GarageVehicle) {
+        vehicles.removeAll { $0.id == vehicle.id }
+        persist()
+    }
+}
+
+struct AddGarageVehicleView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var vin = ""
+    @State private var nickname = ""
+    let onSave: (String, String) -> Void
+
+    private var cleanVIN: String { vin.uppercased().filter { $0.isLetter || $0.isNumber } }
+    private var validVIN: Bool {
+        cleanVIN.count == 17 && !cleanVIN.contains("I") && !cleanVIN.contains("O") && !cleanVIN.contains("Q")
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AppBackground()
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Добавить автомобиль")
+                        .font(.title2.bold()).foregroundStyle(.white)
+                    Text("Введите 17-значный VIN. После сохранения приложение попробует определить марку, модель и год выпуска.")
+                        .font(.subheadline).foregroundStyle(Theme.text2)
+                    TextField("VIN (17 символов)", text: $vin)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .font(.system(.body, design: .monospaced))
+                        .padding(15)
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.stroke))
+                    TextField("Название (например, Mustang)", text: $nickname)
+                        .padding(15)
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.stroke))
+                    Button {
+                        onSave(cleanVIN, nickname.trimmingCharacters(in: .whitespacesAndNewlines))
+                        dismiss()
+                    } label: {
+                        Text("Сохранить автомобиль")
+                    }
+                    .buttonStyle(GlowButtonStyle())
+                    .disabled(!validVIN)
+                    .opacity(validVIN ? 1 : 0.45)
+                    Spacer(minLength: 0)
+                }
+                .padding(22)
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Отмена") { dismiss() }.foregroundStyle(Theme.accent)
+                }
+            }
+        }
+    }
 }
