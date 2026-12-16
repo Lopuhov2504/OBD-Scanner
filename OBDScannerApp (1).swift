@@ -2867,6 +2867,81 @@ struct WK2ModuleRecord: Identifiable, Codable {
     let scannedAt: Date
 }
 
+struct WK2ModuleMapView: View {
+    @EnvironmentObject var kit: ServiceKit
+
+    private var expectedModules: [String] {
+        Array(Set(WK2CatalogData.entries.flatMap { entry in
+            entry.module.components(separatedBy: "/").map { $0.trimmingCharacters(in: .whitespaces) }
+        }.filter { !$0.isEmpty })).sorted()
+    }
+
+    private func isIdentified(_ record: WK2ModuleRecord) -> Bool {
+        !record.partNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+        !record.softwareNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Карта модулей WK2", subtitle: "Фактические ответы отдельно от справочного списка")
+            Text("Карта не назначает ECU роль по адресу. Идентификация отмечается только при наличии реально считанного номера детали или ПО. Совпадение с BCM, ABS и другими системами пока не подтверждено.")
+                .font(.caption).foregroundStyle(Theme.text2)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("ОБНАРУЖЕННЫЕ ECU").font(.caption.weight(.bold)).foregroundStyle(Theme.accent)
+                if kit.wk2ModuleInventory.isEmpty {
+                    Text("Нет сохранённых ответивших блоков. Выполните поиск ECU и сохраните результаты.")
+                        .font(.caption).foregroundStyle(Theme.text2)
+                } else {
+                    ForEach(kit.wk2ModuleInventory.sorted { $0.scannedAt > $1.scannedAt }) { record in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("\(record.request) → \(record.response)")
+                                    .font(.subheadline.weight(.semibold).monospaced()).foregroundStyle(.white)
+                                Spacer()
+                                Pill(text: isIdentified(record) ? "Идентификаторы считаны" : "Адрес обнаружен", color: isIdentified(record) ? Theme.ok : Theme.warn)
+                            }
+                            Text("Роль блока: не определена")
+                                .font(.caption).foregroundStyle(Theme.warn)
+                            Text(record.partNumber.isEmpty ? "Номер детали: нет данных" : "Номер детали: \(record.partNumber)")
+                                .font(.caption).foregroundStyle(Theme.text2)
+                            Text(record.softwareNumber.isEmpty ? "ПО: нет данных" : "ПО: \(record.softwareNumber)")
+                                .font(.caption).foregroundStyle(Theme.text2)
+                            Text("Проверено: \(record.scannedAt.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption2).foregroundStyle(Theme.text2)
+                        }
+                        .padding(.vertical, 5)
+                        Divider().overlay(Theme.stroke)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                Text("СИСТЕМЫ ИЗ СПРАВОЧНИКА").font(.caption.weight(.bold)).foregroundStyle(Theme.accent)
+                Text("Это ожидаемые направления проверки, а не список фактически установленных блоков.")
+                    .font(.caption2).foregroundStyle(Theme.text2)
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 8) {
+                    ForEach(expectedModules, id: \.self) { module in
+                        HStack(spacing: 6) {
+                            Image(systemName: "questionmark.circle")
+                                .foregroundStyle(Theme.warn)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(module).font(.caption.weight(.semibold)).foregroundStyle(.white)
+                                Text("Не проверен / нет данных")
+                                    .font(.system(size: 10)).foregroundStyle(Theme.text2)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 9))
+                    }
+                }
+            }
+        }
+        .card()
+    }
+}
+
 final class ServiceKit: ObservableObject {
     @Published var functions: [FunctionProfile] = [] { didSet { save(functions, "sk.functions") } }
     @Published var routines: [RoutineProfile] = [] { didSet { save(routines, "sk.routines") } }
@@ -3952,7 +4027,7 @@ struct JeepProfessionalView: View {
                 }
                 .buttonStyle(.plain)
 
-                WK2VehicleCatalogView()
+                WK2ModuleMapView()\n                WK2VehicleCatalogView()
             }
         }
     }
