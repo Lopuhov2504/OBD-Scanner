@@ -160,6 +160,14 @@ struct FreezeFrameItem: Identifiable {
     var id: UInt8 { pid }
 }
 
+
+struct OBDPIDCapability: Identifiable {
+    let pid: UInt8
+    let name: String
+    let unit: String
+    var id: UInt8 { pid }
+}
+
 struct LiveSample: Identifiable {
     let id = UUID()
     let pid: UInt8
@@ -464,6 +472,7 @@ final class OBDService: ObservableObject {
     @Published var liveValues: [UInt8: Double] = [:]
     @Published var liveSamples: [LiveSample] = []
     @Published var freezeFrame: [FreezeFrameItem] = []
+    @Published var supportedOBDPIDs: [OBDPIDCapability] = []
 
     private var transport: OBDTransport?
     private var isCAN = true
@@ -838,6 +847,54 @@ final class OBDService: ObservableObject {
     }
 
     // MARK: Freeze Frame (Mode 02, frame 00)
+    // MARK: Поддерживаемые стандартные OBD-II PID
+
+    func readSupportedOBDPIDs() async throws {
+        guard isConnected else { throw OBDError.notConnected }
+        stopLive()
+        isWorking = true
+        defer { isWorking = false }
+
+        try await exclusive {
+            let groups: [(UInt8, String)] = [
+                (0x00, "0100"), (0x20, "0120"), (0x40, "0140"),
+                (0x60, "0160"), (0x80, "0180")
+            ]
+            var supported = Set<UInt8>()
+            var visited = Set<UInt8>()
+
+            for (base, request) in groups {
+                let raw = try await command(request, timeout: 4)
+                guard let payload = payloads(from: raw).first(where: {
+                    $0.count >= 6 && $0[0] == 0x41 && $0[1] == base
+                }) else {
+                    if base == 0x00 {
+                        throw OBDError.message("ЭБУ не ответил на запрос поддерживаемых PID 0100.")
+                    }
+                    break
+                }
+
+                let bitmap = Array(payload[2...5])
+                for index in 0..<32 {
+                    let mask = UInt8(1 << (7 - (index % 8)))
+                    if bitmap[index / 8] & mask != 0 {
+                        let pid = base &+ UInt8(index + 1)
+                        supported.insert(pid)
+                    }
+                }
+                visited.insert(base)
+                if bitmap[3] & 0x01 == 0 { break }
+            }
+
+            self.supportedOBDPIDs = LivePID.all
+                .filter { supported.contains($0.pid) }
+                .map { OBDPIDCapability(pid: $0.pid, name: $0.name, unit: $0.unit) }
+        }
+        infoMessage = supportedOBDPIDs.isEmpty
+            ? "Ответ получен, но среди встроенных датчиков приложения поддерживаемые PID не найдены."
+            : "Подтверждена поддержка стандартных PID: \(supportedOBDPIDs.count)."
+    }
+
 
     func readFreezeFrame() async throws {
         guard isConnected else { throw OBDError.notConnected }
@@ -2678,6 +2735,7 @@ final class ServiceKit: ObservableObject {
 
     @Published var calibItems: [InfoItem] = []
     @Published var foundECUs: [ECUAddress] = []
+    @Published var supportedCapabilities: [OBDPIDCapability] = []
     @Published var ecuInfo: [InfoItem] = []
     @Published var ecuInfoByAddress: [String: [InfoItem]] = [:]
 
@@ -2768,6 +2826,16 @@ final class ServiceKit: ObservableObject {
     }
 
     func scanECUs(obd: OBDService) async {
+    func loadOBDCapabilities(obd: OBDService) async {
+        await run("Проверка поддерживаемых OBD-II PID…") {
+            try await obd.readSupportedOBDPIDs()
+            self.supportedCapabilities = obd.supportedOBDPIDs
+            return self.supportedCapabilities.isEmpty
+                ? "Поддерживаемые параметры не определены."
+                : "Подтверждена поддержка параметров: \(self.supportedCapabilities.count)."
+        }
+    }
+
         foundECUs = []
         await run("Поиск блоков…") {
             var found: [ECUAddress] = []
@@ -3631,6 +3699,25 @@ struct ECUInfoView: View {
 
             }
             Group {
+            SectionHeader(title: "Возможности стандартного OBD-II", subtitle: "Проверка поддерживаемых PID основного диагностического ответа")
+            Button { Task { await kit.loadOBDCapabilities(obd: obd) } } label: {
+                Label("Определить доступные параметры", systemImage: "checkmark.seal")
+            }
+            .buttonStyle(GlowButtonStyle()).dim(!obd.isConnected || kit.busyText != nil)
+            if !kit.supportedCapabilities.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(kit.supportedCapabilities) { item in
+                        HStack {
+                            Text(item.name).foregroundStyle(.white)
+                            Spacer()
+                            Text(String(format: "PID %02X", item.pid))
+                                .font(.caption.monospaced()).foregroundStyle(Theme.accent)
+                        }
+                    }
+                }
+                .card()
+            }
+
             SectionHeader(title: "Другие блоки (UDS)", subtitle: "Ограниченный поиск по стандартным адресам 7E0–7E7 — не поиск всех модулей Jeep")
             Button { Task { await kit.scanECUs(obd: obd) } } label: { Label("Найти блоки", systemImage: "magnifyingglass") }
                 .buttonStyle(GhostButtonStyle()).dim(!obd.isConnected || kit.busyText != nil)
