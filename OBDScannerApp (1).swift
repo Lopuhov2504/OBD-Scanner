@@ -2946,8 +2946,12 @@ final class ServiceKit: ObservableObject {
     }
 
     private func checkVoltage(_ obd: OBDService) async throws {
-        if let v = await obd.readVoltage(), v < 12.0 {
-            throw OBDError.message(String(format: "Напряжение бортсети %.1f В — слишком низкое. Подключите зарядное устройство и повторите.", v))
+        // Изменяющие операции запрещены, если адаптер не смог подтвердить напряжение.
+        guard let voltage = await obd.readVoltage() else {
+            throw OBDError.message("Не удалось измерить напряжение через OBD. Запись/процедура остановлена. Проверьте адаптер и питание автомобиля.")
+        }
+        guard voltage >= 12.0 else {
+            throw OBDError.message(String(format: "Напряжение бортсети %.1f В — ниже минимального порога приложения 12,0 В. Подключите стабилизированный источник питания и повторите.", voltage))
         }
     }
 
