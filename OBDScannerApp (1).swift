@@ -3729,6 +3729,7 @@ struct ServiceHomeView: View {
                             ServiceTile(title: "История обслуживания", subtitle: "Масло, фильтры, пробег и расходы", icon: "book.closed") { MaintenanceLogView() }
                             ServiceTile(title: "Напоминания ТО", subtitle: "Сроки и плановый пробег", icon: "bell.badge") { MaintenanceRemindersView() }
                             ServiceTile(title: "Блоки и версии ПО", subtitle: "Калибровка, номера прошивок", icon: "cpu") { ECUInfoView() }
+                            ServiceTile(title: "Jeep Professional", subtitle: "WK2 · диагностика и справочник систем", icon: "car.side.fill", expert: true) { JeepProfessionalView() }
                             ServiceTile(title: "Калибровки и адаптации", subtitle: "Процедуры по вашим профилям", icon: "slider.horizontal.3", expert: true) { CalibrationView() }
                             ServiceTile(title: "Скрытые функции", subtitle: "Кодирование по профилям", icon: "wand.and.stars", expert: true) { CodingView() }
                             ServiceTile(title: "Копия данных блока", subtitle: "Чтение памяти в файл", icon: "externaldrive.badge.plus", expert: true) { DumpView() }
@@ -3739,6 +3740,60 @@ struct ServiceHomeView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+}
+
+
+// MARK: - Jeep Professional
+
+struct JeepProfessionalView: View {
+    @EnvironmentObject var obd: OBDService
+
+    var body: some View {
+        Screen(title: "Jeep Professional") {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    SectionHeader(title: "Jeep Grand Cherokee WK2", subtitle: "Профессиональный раздел диагностики")
+                    HStack(spacing: 8) {
+                        Pill(text: "2014", color: Theme.accent)
+                        Pill(text: "3.6 Pentastar", color: Theme.accent)
+                        Pill(text: "Overland", color: Theme.ok)
+                    }
+                    Text("Раздел объединяет профиль WK2, справочник конфигураций и сервисных процедур, а также сохранённые идентификаторы обнаруженных блоков. Данные автомобиля и доступность функций необходимо подтверждать фактическим сканированием.")
+                        .font(.caption).foregroundStyle(Theme.text2)
+                }
+                .card()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionHeader(title: "Подключение и безопасность", subtitle: obd.isConnected ? "OBD-адаптер подключён" : "Нет активного подключения")
+                    Text(obd.isConnected
+                         ? "Связь с адаптером установлена. Это ещё не подтверждает доступ ко всем модулям Jeep/FCA или к кузовной CAN-шине."
+                         : "Подключите совместимый адаптер на вкладке «Связь». Возможности зависят от интерфейса, протокола и установленного оборудования.")
+                        .font(.caption).foregroundStyle(Theme.text2)
+                    Text("Не отправляются неподтверждённые команды записи и кодирования. Каталог ниже носит справочный характер.")
+                        .font(.caption.weight(.medium)).foregroundStyle(Theme.warn)
+                }
+                .card()
+
+                WK2VehicleCatalogView()
+
+                NavigationLink {
+                    ECUInfoView()
+                } label: {
+                    HStack {
+                        Image(systemName: "cpu")
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Сканирование и паспорт блоков").font(.subheadline.weight(.semibold))
+                            Text("Обнаруженные ECU, VIN и номера ПО").font(.caption).foregroundStyle(Theme.text2)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(Theme.accent)
+                    }
+                    .card()
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 }
