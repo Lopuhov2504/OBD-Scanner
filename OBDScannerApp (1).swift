@@ -813,6 +813,19 @@ final class OBDService: ObservableObject {
         }
     }
 
+    // MARK: Экспорт показаний Live Data
+
+    var liveCSV: String {
+        let formatter = ISO8601DateFormatter()
+        var rows = ["timestamp,pid,name,value,unit"]
+        for sample in liveSamples {
+            guard let pid = LivePID.all.first(where: { $0.pid == sample.pid }) else { continue }
+            let name = pid.name.replacingOccurrences(of: "\"", with: "\"\"")
+            rows.append("\(formatter.string(from: sample.date)),\(String(format: "%02X", sample.pid)),\"\(name)\",\(sample.value),\"\(pid.unit)\"")
+        }
+        return rows.joined(separator: "\n")
+    }
+
     // MARK: Отчёт
 
     var reportText: String {
@@ -2176,6 +2189,13 @@ struct LiveDataView: View {
                     Text(selected.unit).font(.caption).foregroundStyle(Theme.text2)
                     Spacer()
                     Text("\(points.count) точек").font(.caption2).foregroundStyle(Theme.text2)
+                }
+                if !obd.liveSamples.isEmpty {
+                    ShareLink(item: obd.liveCSV) {
+                        Label("Экспортировать показания CSV", systemImage: "square.and.arrow.up")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(GhostButtonStyle())
                 }
                 Chart(points) { point in
                     LineMark(x: .value("Время", point.date), y: .value(selected.name, point.value))
