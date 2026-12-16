@@ -2894,6 +2894,154 @@ struct ServiceTile<Dest: View>: View {
     }
 }
 
+struct MaintenanceRecord: Identifiable, Codable {
+    var id = UUID()
+    var date: Date
+    var category: String
+    var mileage: Int?
+    var cost: Double?
+    var notes: String
+}
+
+struct MaintenanceLogView: View {
+    @AppStorage("obdscanner.maintenance.records") private var storedRecords = "[]"
+    @State private var records: [MaintenanceRecord] = []
+    @State private var date = Date()
+    @State private var category = "Замена масла"
+    @State private var mileage = ""
+    @State private var cost = ""
+    @State private var notes = ""
+
+    private let categories = [
+        "Замена масла", "Масляный фильтр", "Воздушный фильтр",
+        "Салонный фильтр", "Топливный фильтр", "Свечи зажигания",
+        "Тормозная система", "Охлаждающая жидкость", "Трансмиссия",
+        "Аккумулятор", "Шины", "Другое"
+    ]
+
+    private var latestMileage: Int? {
+        records.compactMap(\.mileage).max()
+    }
+
+    private func persist() {
+        guard let data = try? JSONEncoder().encode(records),
+              let json = String(data: data, encoding: .utf8) else { return }
+        storedRecords = json
+    }
+
+    var body: some View {
+        Screen(title: "История обслуживания") {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionHeader(title: "Журнал автомобиля", subtitle: "Записи хранятся локально на этом iPhone")
+                HStack(spacing: 10) {
+                    summaryCard(title: "Записей", value: "\(records.count)", icon: "doc.text")
+                    summaryCard(title: "Последний пробег", value: latestMileage.map { "\($0) км" } ?? "—", icon: "speedometer")
+                }
+            }
+
+            SectionHeader(title: "Добавить обслуживание")
+            DatePicker("Дата", selection: $date, displayedComponents: .date)
+                .datePickerStyle(.compact)
+                .tint(Theme.accent)
+                .foregroundStyle(.white)
+                .card(padding: 12)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Вид работ").font(.caption).foregroundStyle(Theme.text2)
+                Picker("Вид работ", selection: $category) {
+                    ForEach(categories, id: \.self) { Text($0).tag($0) }
+                }
+                .tint(Theme.accent)
+            }
+            .card(padding: 12)
+
+            TextField("Пробег, км (необязательно)", text: $mileage)
+                .keyboardType(.numberPad).fieldStyle()
+            TextField("Стоимость, ₽ (необязательно)", text: $cost)
+                .keyboardType(.decimalPad).fieldStyle()
+            TextField("Работы, детали, комментарий", text: $notes, axis: .vertical)
+                .lineLimit(2...4).fieldStyle()
+
+            Button {
+                let km = Int(mileage)
+                let price = Double(cost.replacingOccurrences(of: ",", with: "."))
+                let record = MaintenanceRecord(date: date, category: category, mileage: km,
+                                               cost: price, notes: notes.trimmingCharacters(in: .whitespacesAndNewlines))
+                records.insert(record, at: 0)
+                records.sort { $0.date > $1.date }
+                persist()
+                mileage = ""; cost = ""; notes = ""; date = Date()
+                Haptics.success()
+            } label: {
+                Label("Сохранить запись", systemImage: "plus.circle.fill")
+            }
+            .buttonStyle(GlowButtonStyle())
+
+            SectionHeader(title: "История работ", subtitle: "Новые записи отображаются сверху")
+            if records.isEmpty {
+                Label("Пока нет записей. Добавьте первое обслуживание.", systemImage: "wrench.and.screwdriver")
+                    .font(.subheadline).foregroundStyle(Theme.text2).card()
+            } else {
+                ForEach(records) { record in
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack {
+                            Text(record.category).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                            Spacer()
+                            Text(record.date.formatted(date: .abbreviated, time: .omitted))
+                                .font(.caption).foregroundStyle(Theme.text2)
+                        }
+                        if let km = record.mileage {
+                            Label("\(km.formatted()) км", systemImage: "speedometer")
+                                .font(.caption).foregroundStyle(Theme.accent)
+                        }
+                        if let price = record.cost {
+                            Text("Стоимость: \(price.formatted(.number.precision(.fractionLength(0...2)))) ₽")
+                                .font(.caption).foregroundStyle(Theme.text2)
+                        }
+                        if !record.notes.isEmpty {
+                            Text(record.notes).font(.subheadline).foregroundStyle(Theme.text2)
+                        }
+                    }
+                    .card(padding: 13)
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            records.removeAll { $0.id == record.id }
+                            persist()
+                        } label: {
+                            Label("Удалить запись", systemImage: "trash")
+                        }
+                    }
+                }
+                Button(role: .destructive) {
+                    records = []
+                    persist()
+                } label: {
+                    Label("Очистить журнал", systemImage: "trash")
+                }
+                .buttonStyle(GhostButtonStyle(color: Theme.bad))
+            }
+            Text("Пробег и стоимость вводятся вручную. Приложение не определяет автоматически регламент ТО и не заменяет рекомендации производителя.")
+                .font(.caption).foregroundStyle(Theme.text2)
+        }
+        .onAppear {
+            if let data = storedRecords.data(using: .utf8),
+               let saved = try? JSONDecoder().decode([MaintenanceRecord].self, from: data) {
+                records = saved
+            }
+        }
+    }
+
+    private func summaryCard(title: String, value: String, icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Image(systemName: icon).foregroundStyle(Theme.accent)
+            Text(value).font(.headline).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
+            Text(title).font(.caption).foregroundStyle(Theme.text2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card(padding: 12)
+    }
+}
+
 struct ServiceHomeView: View {
     @EnvironmentObject var obd: OBDService
 
@@ -2907,6 +3055,7 @@ struct ServiceHomeView: View {
                         if !obd.isConnected { NeedConnection() }
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
                             ServiceTile(title: "Готовность к техосмотру", subtitle: "Мониторы систем выбросов", icon: "checkmark.shield") { ReadinessView() }
+                            ServiceTile(title: "История обслуживания", subtitle: "Масло, фильтры, пробег и расходы", icon: "book.closed") { MaintenanceLogView() }
                             ServiceTile(title: "Блоки и версии ПО", subtitle: "Калибровка, номера прошивок", icon: "cpu") { ECUInfoView() }
                             ServiceTile(title: "Калибровки и адаптации", subtitle: "Процедуры по вашим профилям", icon: "slider.horizontal.3", expert: true) { CalibrationView() }
                             ServiceTile(title: "Скрытые функции", subtitle: "Кодирование по профилям", icon: "wand.and.stars", expert: true) { CodingView() }
