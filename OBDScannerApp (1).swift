@@ -833,30 +833,41 @@ extension Color {
 }
 
 enum Theme {
-    static let bg1 = Color(hex: 0x070B16)
-    static let bg2 = Color(hex: 0x101A38)
-    static let accent = Color(hex: 0x38BDF8)
-    static let accent2 = Color(hex: 0x6366F1)
-    static let ok = Color(hex: 0x34D399)
-    static let warn = Color(hex: 0xFBBF24)
-    static let bad = Color(hex: 0xF87171)
-    static let card = Color.white.opacity(0.06)
-    static let stroke = Color.white.opacity(0.10)
-    static let text2 = Color.white.opacity(0.62)
+    // Premium motorsport palette: deep graphite, electric cyan and ultraviolet.
+    static let bg1 = Color(hex: 0x05070C)
+    static let bg2 = Color(hex: 0x101827)
+    static let accent = Color(hex: 0x00E5FF)
+    static let accent2 = Color(hex: 0x7657FF)
+    static let ok = Color(hex: 0x38E6A5)
+    static let warn = Color(hex: 0xFFB547)
+    static let bad = Color(hex: 0xFF526B)
+    static let card = Color(hex: 0x111B2B).opacity(0.88)
+    static let stroke = Color.white.opacity(0.13)
+    static let text2 = Color(hex: 0xA7B5C9)
 
     static var gradient: LinearGradient {
-        LinearGradient(colors: [accent, accent2], startPoint: .topLeading, endPoint: .bottomTrailing)
+        LinearGradient(colors: [accent, accent2], startPoint: .leading, endPoint: .trailing)
     }
 }
 
 struct AppBackground: View {
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Theme.bg1, Theme.bg2], startPoint: .top, endPoint: .bottom)
-            Circle().fill(Theme.accent2.opacity(0.35)).frame(width: 320, height: 320)
-                .blur(radius: 90).offset(x: 140, y: -250)
-            Circle().fill(Theme.accent.opacity(0.22)).frame(width: 280, height: 280)
-                .blur(radius: 90).offset(x: -150, y: 300)
+            LinearGradient(colors: [Theme.bg1, Theme.bg2, Theme.bg1], startPoint: .topLeading, endPoint: .bottomTrailing)
+            RadialGradient(colors: [Theme.accent2.opacity(0.22), .clear], center: .topTrailing, startRadius: 8, endRadius: 430)
+            RadialGradient(colors: [Theme.accent.opacity(0.13), .clear], center: .bottomLeading, startRadius: 4, endRadius: 360)
+            Canvas { context, size in
+                var grid = Path()
+                stride(from: 0.0, through: size.width, by: 34).forEach { x in
+                    grid.move(to: CGPoint(x: x, y: 0))
+                    grid.addLine(to: CGPoint(x: x, y: size.height))
+                }
+                stride(from: 0.0, through: size.height, by: 34).forEach { y in
+                    grid.move(to: CGPoint(x: 0, y: y))
+                    grid.addLine(to: CGPoint(x: size.width, y: y))
+                }
+                context.stroke(grid, with: .color(.white.opacity(0.025)), lineWidth: 0.5)
+            }
         }
         .ignoresSafeArea()
     }
@@ -868,8 +879,15 @@ struct CardStyle: ViewModifier {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.stroke, lineWidth: 1))
+            .background(
+                LinearGradient(colors: [Color(hex: 0x17243A).opacity(0.94), Color(hex: 0x0B1220).opacity(0.96)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(LinearGradient(colors: [Theme.accent.opacity(0.24), Color.white.opacity(0.055), Theme.accent2.opacity(0.2)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+            .shadow(color: .black.opacity(0.24), radius: 16, y: 9)
     }
 }
 
@@ -880,14 +898,15 @@ extension View {
 struct GlowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline)
-            .foregroundStyle(.white)
+            .font(.headline.weight(.bold))
+            .foregroundStyle(Color(hex: 0x041018))
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
-            .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .shadow(color: Theme.accent.opacity(0.35), radius: 14, y: 6)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .padding(.vertical, 17)
+            .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 17).stroke(Color.white.opacity(0.35), lineWidth: 1))
+            .shadow(color: Theme.accent.opacity(configuration.isPressed ? 0.18 : 0.42), radius: configuration.isPressed ? 7 : 20, y: 7)
+            .scaleEffect(configuration.isPressed ? 0.975 : 1)
+            .animation(.spring(response: 0.24, dampingFraction: 0.72), value: configuration.isPressed)
     }
 }
 
@@ -907,11 +926,15 @@ struct GhostButtonStyle: ButtonStyle {
 struct ScreenTitle: View {
     let text: String
     var body: some View {
-        Text(text)
-            .font(.system(size: 34, weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 8)
+        VStack(alignment: .leading, spacing: 7) {
+            Text("OBD SCANNER  /  PERFORMANCE").font(.system(size: 9, weight: .heavy)).tracking(2.0).foregroundStyle(Theme.accent)
+            Text(text)
+                .font(.system(size: 34, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white)
+            Capsule().fill(Theme.gradient).frame(width: 54, height: 3)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 8)
     }
 }
 
@@ -919,15 +942,19 @@ struct SectionHeader: View {
     let title: String
     var subtitle: String? = nil
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title.uppercased()).font(.caption.weight(.bold)).tracking(1.2).foregroundStyle(Theme.text2)
-            if let subtitle {
-                Text(subtitle).font(.caption).foregroundStyle(Theme.text2.opacity(0.8))
+        HStack(alignment: .center, spacing: 10) {
+            RoundedRectangle(cornerRadius: 2).fill(Theme.gradient).frame(width: 3, height: 28)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title.uppercased()).font(.system(size: 11, weight: .heavy)).tracking(1.35).foregroundStyle(.white.opacity(0.94))
+                if let subtitle {
+                    Text(subtitle).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.text2)
+                }
             }
+            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 4)
-        .padding(.top, 4)
+        .padding(.top, 5)
     }
 }
 
@@ -936,15 +963,17 @@ struct Pill: View {
     let color: Color
     var icon: String? = nil
     var body: some View {
-        HStack(spacing: 6) {
-            if let icon { Image(systemName: icon) }
+        HStack(spacing: 7) {
+            if let icon { Image(systemName: icon).font(.system(size: 10, weight: .black)) }
             Text(text)
         }
-        .font(.caption.weight(.semibold))
+        .font(.system(size: 10, weight: .heavy)).tracking(0.55)
         .foregroundStyle(color)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(color.opacity(0.15), in: Capsule())
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(color.opacity(0.13), in: Capsule())
+        .overlay(Capsule().stroke(color.opacity(0.38), lineWidth: 1))
+        .shadow(color: color.opacity(0.12), radius: 8)
     }
 }
 
@@ -1093,12 +1122,13 @@ struct FloatingTabBar: View {
                 }
             }
         }
-        .padding(6)
+        .padding(7)
         .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Theme.stroke, lineWidth: 1))
-        .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
-        .padding(.horizontal, 20)
-        .padding(.bottom, 6)
+        .overlay(Capsule().stroke(LinearGradient(colors: [Theme.accent.opacity(0.34), Color.white.opacity(0.08), Theme.accent2.opacity(0.28)], startPoint: .leading, endPoint: .trailing), lineWidth: 1))
+        .shadow(color: Theme.accent.opacity(0.08), radius: 18, y: 0)
+        .shadow(color: .black.opacity(0.5), radius: 18, y: 9)
+        .padding(.horizontal, 17)
+        .padding(.bottom, 7)
     }
 }
 
@@ -1108,22 +1138,28 @@ struct PulseHero: View {
     let color: Color
     let icon: String
     @State private var pulse = false
+    @State private var rotate = false
 
     var body: some View {
         ZStack {
-            Circle().stroke(color.opacity(0.35), lineWidth: 2)
-                .frame(width: 150, height: 150)
-                .scaleEffect(pulse ? 1.25 : 0.8)
-                .opacity(pulse ? 0 : 1)
-            Circle().fill(color.opacity(0.14)).frame(width: 112, height: 112)
-            Circle().stroke(color.opacity(0.4), lineWidth: 1).frame(width: 112, height: 112)
+            Circle().stroke(color.opacity(0.16), style: StrokeStyle(lineWidth: 1, dash: [3, 7]))
+                .frame(width: 148, height: 148).rotationEffect(.degrees(rotate ? 360 : 0))
+            Circle().stroke(color.opacity(0.4), lineWidth: 1.5)
+                .frame(width: 126, height: 126).scaleEffect(pulse ? 1.16 : 0.94).opacity(pulse ? 0.25 : 0.85)
+            Circle().fill(RadialGradient(colors: [color.opacity(0.28), Theme.accent2.opacity(0.08), .clear],
+                                         center: .center, startRadius: 4, endRadius: 64))
+                .frame(width: 112, height: 112)
+            Circle().stroke(Theme.gradient, lineWidth: 2).frame(width: 92, height: 92)
+                .shadow(color: color.opacity(0.55), radius: 15)
             Image(systemName: icon)
-                .font(.system(size: 44, weight: .medium))
+                .font(.system(size: 42, weight: .medium))
                 .foregroundStyle(color)
+                .shadow(color: color.opacity(0.8), radius: 12)
         }
         .frame(height: 160)
         .onAppear {
             withAnimation(.easeOut(duration: 1.8).repeatForever(autoreverses: false)) { pulse = true }
+            withAnimation(.linear(duration: 14).repeatForever(autoreverses: false)) { rotate = true }
         }
     }
 }
@@ -1281,9 +1317,18 @@ struct ConnectView: View {
             }
             Text("Профессиональный доступ к данным электронных систем").font(.subheadline).foregroundStyle(Theme.text2)
         }
-        .padding(18)
-        .background(LinearGradient(colors: [Color(hex: 0x172A49), Color(hex: 0x0B1325)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 24))
-        .overlay(RoundedRectangle(cornerRadius: 24).stroke(Theme.stroke, lineWidth: 1))
+        .padding(20)
+        .background(
+            ZStack(alignment: .topTrailing) {
+                LinearGradient(colors: [Color(hex: 0x172A3C), Color(hex: 0x090E19), Color(hex: 0x15102D)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Circle().fill(Theme.accent.opacity(0.13)).frame(width: 190, height: 190).blur(radius: 45).offset(x: 55, y: -65)
+                Circle().stroke(Color.white.opacity(0.055), lineWidth: 1).frame(width: 210, height: 210).offset(x: 70, y: -90)
+            },
+            in: RoundedRectangle(cornerRadius: 26, style: .continuous)
+        )
+        .overlay(RoundedRectangle(cornerRadius: 26).stroke(LinearGradient(colors: [Theme.accent.opacity(0.42), Color.white.opacity(0.06), Theme.accent2.opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+        .shadow(color: Theme.accent2.opacity(0.16), radius: 24, y: 12)
         .padding(.top, 8)
     }
 
@@ -1353,8 +1398,10 @@ struct ConnectView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 15))
+        .padding(13)
+        .background(LinearGradient(colors: [Color(hex: 0x1B2A40).opacity(0.88), Color(hex: 0x0B1422).opacity(0.96)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.075), lineWidth: 1))
+        .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
     }
 
     private var quickActions: some View {
