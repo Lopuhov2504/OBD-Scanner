@@ -12,6 +12,11 @@ workflows:
       - name: Install XcodeGen
         script: |
           brew install xcodegen
+      - name: Generate OBD Scanner app icon
+        script: |
+          set -e
+          swift scripts/generate_app_icon.swift Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          file Assets.xcassets/AppIcon.appiconset/AppIcon.png
       - name: Generate Xcode project
         script: |
           xcodegen generate --spec project.yml
