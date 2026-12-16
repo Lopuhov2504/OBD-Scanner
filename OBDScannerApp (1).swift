@@ -2585,6 +2585,15 @@ struct RoutineProfile: Codable, Identifiable {
     var option: String         // HEX-параметры, можно пусто
     var extendedSession: Bool
     var steps: [String]        // подсказки, что сделать перед запуском
+    // Выполнение разрешается только для профиля с подтверждённой документацией.
+    var isVerified: Bool? = false
+    var evidenceSource: String? = nil
+    var vehicleMake: String? = nil
+    var vehicleModel: String? = nil
+    var yearFrom: Int? = nil
+    var yearTo: Int? = nil
+    var engineCode: String? = nil
+    var ecuPartNumber: String? = nil
     var id: String { "\(requestID)-\(routineID)-\(name)" }
 }
 
@@ -3091,6 +3100,15 @@ final class ServiceKit: ObservableObject {
     func setFunction(_ p: FunctionProfile, enable: Bool, obd: OBDService) async {
         await run("Запись настройки…") {
             let (rid, resp, did, mask) = try self.parse(p.requestID, p.responseID, p.did, p.mask)
+            guard p.isVerified == true,
+                  !(p.evidenceSource ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !(p.ecuPartNumber ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  (p.vehicleMake ?? "").lowercased() == "jeep",
+                  (p.vehicleModel ?? "").lowercased().contains("grand cherokee"),
+                  (p.yearFrom ?? 0) <= 2014, (p.yearTo ?? 9999) >= 2014,
+                  (p.engineCode ?? "").lowercased().contains("pentastar") else {
+                throw OBDError.message("Запись заблокирована: профиль не подтверждён документацией именно для Jeep Grand Cherokee WK2 2014 3.6 Pentastar и конкретного номера блока. Сначала подтвердите совместимость профиля и ECU.")
+            }
             try await self.checkVoltage(obd)
             return try await obd.withECU(request: rid, response: resp) { () async throws -> String in
                 _ = try await obd.udsRequest([0x10, 0x03])
@@ -3137,6 +3155,15 @@ final class ServiceKit: ObservableObject {
     func runRoutine(_ r: RoutineProfile, obd: OBDService) async {
         await run("Выполнение процедуры…") {
             let (rid, resp, id, _) = try self.parse(r.requestID, r.responseID, r.routineID)
+            guard r.isVerified == true,
+                  !(r.evidenceSource ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !(r.ecuPartNumber ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  (r.vehicleMake ?? "").lowercased() == "jeep",
+                  (r.vehicleModel ?? "").lowercased().contains("grand cherokee"),
+                  (r.yearFrom ?? 0) <= 2014, (r.yearTo ?? 9999) >= 2014,
+                  (r.engineCode ?? "").lowercased().contains("pentastar") else {
+                throw OBDError.message("Процедура заблокирована: нет подтверждённой документации и соответствия конкретному ECU Jeep WK2 2014 3.6 Pentastar.")
+            }
             let opt = r.option.split(separator: " ").compactMap { UInt8($0, radix: 16) }
             try await self.checkVoltage(obd)
             return try await obd.withECU(request: rid, response: resp) { () async throws -> String in
@@ -4096,7 +4123,7 @@ struct ECUInfoView: View {
                     .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.warn)
                 Text("ROKODIL SCANX подключается по Bluetooth LE и может выполнять стандартные OBD-II запросы. Это само по себе не подтверждает доступ к BCM Jeep. Текущий поиск 7E0–7E7 не является поиском BCM. Для безопасного обнаружения нужны проверенные адреса и маршрутизация FCA/Chrysler для конкретной конфигурации, а также поддержка адаптером нужной CAN-шины.")
                     .font(.caption).foregroundStyle(Theme.text2)
-                Text("Пока доступно: проверить соединение, считать VIN и диагностические данные стандартного OBD-II. Команды записи и изменения конфигурации не отправляются.")
+                Text("Поддержка планируется для скрытых функций комфорта, конфигурации BCM, двигателя, коробки передач и остальных обнаруженных блоков. Запись разрешается только после подтверждения точного ECU, его номера детали и документации на конкретный параметр. Универсальные или предположительные команды не отправляются.")
                     .font(.caption).foregroundStyle(Theme.text2)
             }
             .card()
