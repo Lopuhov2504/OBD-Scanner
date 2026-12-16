@@ -1109,7 +1109,7 @@ struct ConnectView: View {
                         logCard
                     }
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 30)
+                    .padding(.bottom, 120)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -1309,7 +1309,7 @@ struct DiagnosticsView: View {
                         if obd.hasScanned { results }
                     }
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 30)
+                    .padding(.bottom, 120)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -1501,6 +1501,7 @@ struct DTCDetailView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 12)
+                    .padding(.bottom, 110)
             }
         }
         .navigationTitle(dtc.code)
@@ -1638,7 +1639,7 @@ struct LiveDataView: View {
                         }
                     }
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 30)
+                    .padding(.bottom, 120)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -2213,6 +2214,7 @@ struct Screen<Content: View>: View {
                 VStack(spacing: 16) { content }
                     .padding(.horizontal, 18)
                     .padding(.vertical, 12)
+                    .padding(.bottom, 110)
             }
         }
         .navigationTitle(title)
@@ -2455,7 +2457,7 @@ struct ServiceHomeView: View {
                         }
                     }
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 30)
+                    .padding(.bottom, 120)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
