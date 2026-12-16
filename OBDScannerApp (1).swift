@@ -2649,13 +2649,13 @@ struct CompatibilityCatalogView: View {
                             Spacer()
                             Pill(text: result.0, color: result.1)
                         }
-                        Text("ECU \\(p.requestID) → \\(p.responseID) · DID \\(p.did)")
+                        Text("ECU \(p.requestID) → \(p.responseID) · DID \(p.did)")
                             .font(.system(.caption2, design: .monospaced)).foregroundStyle(Theme.text2)
                         let vehicleCriteria = [p.vehicleMake, p.vehicleModel, p.yearFrom.map(String.init), p.yearTo.map(String.init), p.engineCode].compactMap { $0 }.joined(separator: " · ")
                         Text(vehicleCriteria.isEmpty ? "Автомобильные критерии не заданы" : vehicleCriteria)
                             .font(.caption).foregroundStyle(Theme.text2)
-                        if let part = p.ecuPartNumber?.nilIfBlank { Text("Номер ECU: \\(part)").font(.caption2).foregroundStyle(Theme.text2) }
-                        if let source = p.evidenceSource?.nilIfBlank { Text("Источник: \\(source)").font(.caption2).foregroundStyle(Theme.text2) }
+                        if let part = p.ecuPartNumber?.nilIfBlank { Text("Номер ECU: \(part)").font(.caption2).foregroundStyle(Theme.text2) }
+                        if let source = p.evidenceSource?.nilIfBlank { Text("Источник: \(source)").font(.caption2).foregroundStyle(Theme.text2) }
                         Text("Совпадение критериев не гарантирует безопасность или работоспособность функции.")
                             .font(.caption2).foregroundStyle(Theme.warn)
                     }.card()
