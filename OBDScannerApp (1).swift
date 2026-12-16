@@ -1661,6 +1661,15 @@ struct FunctionProfile: Codable, Identifiable {
     var byteIndex: Int         // номер байта, начиная с 0
     var mask: String           // HEX маска бита, например "01"
     var bitSetMeansOn: Bool    // true: бит = 1 значит «включено»
+    // Критерии каталога совместимости. Необязательны для старых профилей.
+    var vehicleMake: String? = nil
+    var vehicleModel: String? = nil
+    var yearFrom: Int? = nil
+    var yearTo: Int? = nil
+    var engineCode: String? = nil
+    var ecuPartNumber: String? = nil
+    var evidenceSource: String? = nil
+    var isVerified: Bool? = false
     var id: String { "\(requestID)-\(did)-\(byteIndex)-\(mask)-\(name)" }
 }
 
@@ -2579,6 +2588,70 @@ struct ECUInfoView: View {
     }
 }
 
+extension String {
+    var nilIfBlank: String? {
+        let value = trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+}
+
+struct CompatibilityCatalogView: View {
+    @EnvironmentObject var kit: ServiceKit
+    @AppStorage("vehicle.make") private var make = ""
+    @AppStorage("vehicle.model") private var model = ""
+    @AppStorage("vehicle.year") private var year = ""
+    @AppStorage("vehicle.engine") private var engine = ""
+
+    private func status(_ p: FunctionProfile) -> (String, Color) {
+        let y = Int(year)
+        let hasVehicle = !make.isEmpty && !model.isEmpty && y != nil
+        guard hasVehicle else { return ("Заполните данные автомобиля", Theme.warn) }
+        guard p.vehicleMake != nil || p.vehicleModel != nil || p.yearFrom != nil || p.yearTo != nil || p.engineCode != nil else {
+            return ("Нет критериев совместимости", Theme.text2)
+        }
+        let matches = (p.vehicleMake == nil || p.vehicleMake!.localizedCaseInsensitiveContains(make) || make.localizedCaseInsensitiveContains(p.vehicleMake!))
+            && (p.vehicleModel == nil || p.vehicleModel!.localizedCaseInsensitiveContains(model) || model.localizedCaseInsensitiveContains(p.vehicleModel!))
+            && (p.yearFrom == nil || y! >= p.yearFrom!)
+            && (p.yearTo == nil || y! <= p.yearTo!)
+            && (p.engineCode == nil || engine.localizedCaseInsensitiveContains(p.engineCode!))
+        if !matches { return ("Не совпадает с указанным автомобилем", Theme.bad) }
+        return p.isVerified == true && p.evidenceSource?.isEmpty == false
+            ? ("Совместимость подтверждена источником", Theme.ok)
+            : ("Есть совпадение, нужна проверка", Theme.warn)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if kit.functions.isEmpty {
+                Text("Каталог пока пуст. Добавьте или импортируйте профили с точными критериями автомобиля и источником документации. Приложение не будет придумывать скрытые функции.")
+                    .font(.footnote).foregroundStyle(Theme.text2)
+            } else {
+                ForEach(kit.functions) { p in
+                    let result = status(p)
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(alignment: .top) {
+                            Text(p.name).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                            Spacer()
+                            Pill(text: result.0, color: result.1)
+                        }
+                        Text([p.vehicleMake, p.vehicleModel, p.yearFrom.map(String.init), p.yearTo.map(String.init)]
+                            .compactMap { $0 }.joined(separator: " · ").isEmpty ? "Автомобильные критерии не заданы" :
+                            [p.vehicleMake, p.vehicleModel, p.yearFrom.map(String.init), p.yearTo.map(String.init)].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(Theme.text2)
+                        if let source = p.evidenceSource, !source.isEmpty {
+                            Text("Источник: \(source)").font(.caption2).foregroundStyle(Theme.text2)
+                        }
+                        if p.isVerified != true {
+                            Text("Не активируйте профиль до независимой проверки его применимости.")
+                                .font(.caption2).foregroundStyle(Theme.warn)
+                        }
+                    }.card()
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Скрытые функции (кодирование по профилям)
 
 enum CodingAction: Identifiable {
@@ -2690,6 +2763,8 @@ struct CodingView: View {
             Text("Важно: это предварительное обнаружение, а не полный опрос всех модулей автомобиля. Отсутствие ответа не доказывает, что блока нет: адреса и протоколы зависят от марки и модели.")
                 .font(.caption).foregroundStyle(Theme.text2).card()
 
+            SectionHeader(title: "Каталог совместимости", subtitle: "Сопоставление профилей с данными автомобиля")
+            CompatibilityCatalogView()
             SectionHeader(title: "Ваши функции")
             if kit.functions.isEmpty {
                 Text("Пока нет профилей. Добавьте вручную или импортируйте.")
@@ -2778,6 +2853,13 @@ struct FunctionEditor: View {
     @State private var byteIndex = "0"
     @State private var mask = "01"
     @State private var onWhenSet = true
+    @State private var vehicleMake = ""
+    @State private var vehicleModel = ""
+    @State private var yearFrom = ""
+    @State private var yearTo = ""
+    @State private var engineCode = ""
+    @State private var ecuPartNumber = ""
+    @State private var evidenceSource = ""
 
     var body: some View {
         ZStack {
@@ -2797,9 +2879,25 @@ struct FunctionEditor: View {
                         HexField(title: "Маска (HEX)", text: $mask)
                     }
                     Toggle("Бит = 1 означает «включено»", isOn: $onWhenSet).foregroundStyle(.white).tint(Theme.accent)
+                    SectionHeader(title: "Совместимость", subtitle: "Заполняйте только по документации для конкретного автомобиля")
+                    TextField("Марка", text: $vehicleMake).fieldStyle()
+                    TextField("Модель / поколение", text: $vehicleModel).fieldStyle()
+                    HStack(spacing: 10) {
+                        TextField("Год от", text: $yearFrom).keyboardType(.numberPad).fieldStyle()
+                        TextField("Год до", text: $yearTo).keyboardType(.numberPad).fieldStyle()
+                    }
+                    TextField("Код двигателя (если известен)", text: $engineCode).fieldStyle()
+                    TextField("Номер блока / ECU (если известен)", text: $ecuPartNumber).fieldStyle()
+                    TextField("Источник документации", text: $evidenceSource).fieldStyle()
+                    Text("Профиль не считается проверенным автоматически. Статус «Проверен» появится только после подтверждения документации и испытания на соответствующей конфигурации.")
+                        .font(.caption).foregroundStyle(Theme.text2)
                     Button {
                         kit.functions.append(FunctionProfile(name: name, note: note, requestID: req.uppercased(), responseID: resp.uppercased(),
-                                                             did: did.uppercased(), byteIndex: Int(byteIndex) ?? 0, mask: mask.uppercased(), bitSetMeansOn: onWhenSet))
+                                                             did: did.uppercased(), byteIndex: Int(byteIndex) ?? 0, mask: mask.uppercased(), bitSetMeansOn: onWhenSet,
+                                                             vehicleMake: vehicleMake.nilIfBlank, vehicleModel: vehicleModel.nilIfBlank,
+                                                             yearFrom: Int(yearFrom), yearTo: Int(yearTo), engineCode: engineCode.nilIfBlank,
+                                                             ecuPartNumber: ecuPartNumber.nilIfBlank, evidenceSource: evidenceSource.nilIfBlank,
+                                                             isVerified: false))
                         dismiss()
                     } label: { Text("Сохранить") }
                         .buttonStyle(GlowButtonStyle()).dim(name.isEmpty || did.isEmpty)
