@@ -1007,7 +1007,7 @@ struct RootView: View {
     var body: some View {
         Group {
             switch tab {
-            case .connect: ConnectView()
+            case .connect: ConnectView(selectedTab: $tab)
             case .errors: DiagnosticsView()
             case .live: LiveDataView()
             case .service: ServiceHomeView()
@@ -1183,6 +1183,7 @@ struct VehicleShowcase: View {
 }
 
 struct ConnectView: View {
+    @Binding var selectedTab: AppTab
     @EnvironmentObject var obd: OBDService
     @State private var kind: LinkKind = .ble
     @State private var host = "192.168.0.10"
@@ -1203,7 +1204,9 @@ struct ConnectView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         hero
+                        dashboardPanel
                         if obd.isConnected && obd.vin.count == 17 { VehicleShowcase(vin: obd.vin) }
+                        quickActions
                         kindPicker
                         if kind == .ble { BLEListView(ble: obd.ble) } else { wifiCard }
                         if hasProblem { problemCard }
@@ -1237,6 +1240,107 @@ struct ConnectView: View {
         .background(LinearGradient(colors: [Color(hex: 0x172A49), Color(hex: 0x0B1325)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 24))
         .overlay(RoundedRectangle(cornerRadius: 24).stroke(Theme.stroke, lineWidth: 1))
         .padding(.top, 8)
+    }
+
+    private var dashboardPanel: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("СОСТОЯНИЕ АВТОМОБИЛЯ")
+                        .font(.caption.weight(.bold)).tracking(1.1).foregroundStyle(Theme.text2)
+                    Text(obd.isConnected ? "Система на связи" : "Ожидает подключения")
+                        .font(.title3.bold()).foregroundStyle(.white)
+                }
+                Spacer()
+                ZStack {
+                    Circle().fill((obd.isConnected ? Theme.ok : Theme.text2).opacity(0.13))
+                        .frame(width: 42, height: 42)
+                    Image(systemName: obd.isConnected ? "checkmark.shield.fill" : "car.side")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(obd.isConnected ? Theme.ok : Theme.text2)
+                }
+            }
+
+            HStack(spacing: 10) {
+                dashboardMetric(title: "ОБОРОТЫ", value: obd.liveValues[0x0C].map { String(format: "%.0f", $0) } ?? "—", unit: "об/мин", icon: "gauge")
+                dashboardMetric(title: "СКОРОСТЬ", value: obd.liveValues[0x0D].map { String(format: "%.0f", $0) } ?? "—", unit: "км/ч", icon: "speedometer")
+            }
+            HStack(spacing: 10) {
+                dashboardMetric(title: "ТЕМПЕРАТУРА ОЖ", value: obd.liveValues[0x05].map { String(format: "%.0f", $0) } ?? "—", unit: "°C", icon: "thermometer.medium")
+                dashboardMetric(title: "НАПРЯЖЕНИЕ", value: obd.liveValues[0x42].map { String(format: "%.1f", $0) } ?? "—", unit: "В", icon: "bolt.fill")
+            }
+
+            if obd.isConnected {
+                Button {
+                    if obd.liveRunning { obd.stopLive() } else { obd.startLive() }
+                } label: {
+                    Label(obd.liveRunning ? "Остановить мониторинг" : "Запустить мониторинг",
+                          systemImage: obd.liveRunning ? "pause.fill" : "waveform.path.ecg")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(obd.liveRunning ? Theme.warn.opacity(0.14) : Theme.accent.opacity(0.14),
+                                    in: RoundedRectangle(cornerRadius: 14))
+                        .foregroundStyle(obd.liveRunning ? Theme.warn : Theme.accent)
+                }
+                .buttonStyle(.plain)
+            } else {
+                Text("Подключите OBD-II адаптер, чтобы увидеть показатели в реальном времени.")
+                    .font(.caption).foregroundStyle(Theme.text2)
+            }
+        }
+        .padding(16)
+        .background(LinearGradient(colors: [Color(hex: 0x14233D), Color(hex: 0x0B1325)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22).stroke(Theme.accent.opacity(0.18), lineWidth: 1))
+    }
+
+    private func dashboardMetric(title: String, value: String, unit: String, icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 9, weight: .bold)).tracking(0.4)
+                .foregroundStyle(Theme.text2).lineLimit(1).minimumScaleFactor(0.75)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(value).font(.system(size: 25, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white).contentTransition(.numericText())
+                    .minimumScaleFactor(0.65).lineLimit(1)
+                Text(unit).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.text2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 15))
+    }
+
+    private var quickActions: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Быстрый доступ", subtitle: "Основные инструменты диагностики")
+            HStack(spacing: 10) {
+                quickAction(title: "Ошибки", subtitle: obd.codes.isEmpty ? "Сканирование DTC" : "\(obd.codes.count) кодов",
+                            icon: "exclamationmark.triangle.fill", tab: .errors)
+                quickAction(title: "Датчики", subtitle: "Live Data", icon: "waveform.path.ecg", tab: .live)
+                quickAction(title: "Мой гараж", subtitle: "Автомобили", icon: "car.2.fill", tab: .garage)
+            }
+        }
+    }
+
+    private func quickAction(title: String, subtitle: String, icon: String, tab: AppTab) -> some View {
+        Button {
+            Haptics.tap()
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) { selectedTab = tab }
+        } label: {
+            VStack(alignment: .leading, spacing: 9) {
+                Image(systemName: icon).font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                Text(title).font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                Text(subtitle).font(.system(size: 9)).foregroundStyle(Theme.text2).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
+            .padding(11)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.stroke, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     private var kindPicker: some View {
