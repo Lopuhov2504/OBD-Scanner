@@ -3828,17 +3828,42 @@ enum WK2CatalogData {
 
 struct WK2VehicleCatalogView: View {
     @State private var selectedCategory = "Все"
+    @AppStorage("vehicle.make") private var make = ""
+    @AppStorage("vehicle.model") private var model = ""
+    @AppStorage("vehicle.year") private var year = ""
+    @AppStorage("vehicle.engine") private var engine = ""
+    @AppStorage("vehicle.trim") private var trim = ""
     private let categories = ["Все", "Конфигурация освещения", "Комфорт и кузов", "Шасси", "Комфорт", "Мультимедиа и парковка", "Сервисные процедуры"]
+
+    private var isWK2Profile: Bool {
+        make.localizedCaseInsensitiveContains("jeep")
+            && model.localizedCaseInsensitiveContains("grand cherokee")
+            && (model.localizedCaseInsensitiveContains("wk2") || model.localizedCaseInsensitiveContains("grand cherokee"))
+            && (engine.localizedCaseInsensitiveContains("3.6") || engine.localizedCaseInsensitiveContains("pentastar"))
+    }
     private var filtered: [WK2CatalogEntry] {
-        selectedCategory == "Все" ? WK2CatalogData.entries : WK2CatalogData.entries.filter { $0.category == selectedCategory }
+        let base = selectedCategory == "Все" ? WK2CatalogData.entries : WK2CatalogData.entries.filter { $0.category == selectedCategory }
+        return isWK2Profile ? base : []
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "Каталог Jeep Grand Cherokee WK2 3.6", subtitle: "2014 · Pentastar V6 · все комплектации и варианты привода")
-            Text("Охват каталога: Laredo, Laredo E, Limited, Overland и Summit; версии 4x2 и 4x4. SRT исключена: для неё штатно используется двигатель 6.4 V8, а не 3.6 Pentastar. Записи общие для платформы WK2, но фактическая доступность каждого пункта определяется установленными блоками, опциями, рынком и конфигурацией автомобиля.")
+            SectionHeader(title: "Каталог Jeep Grand Cherokee WK2 3.6", subtitle: isWK2Profile ? "Подобран под выбранный профиль автомобиля" : "Выберите профиль Jeep Grand Cherokee WK2 3.6 в карточке автомобиля")
+            if isWK2Profile {
+                HStack(spacing: 8) {
+                    Pill(text: "Профиль совпадает", color: Theme.ok)
+                    Pill(text: trim.isEmpty ? "Комплектация не указана" : trim, color: Theme.accent)
+                    if !year.isEmpty { Pill(text: year, color: Theme.text2) }
+                }
+                Text("Показан справочный каталог WK2 3.6. Это не подтверждение, что функция присутствует или доступна для записи в конкретном BCM: сначала нужно обнаружить блок и прочитать его идентификаторы.")
+                    .font(.caption).foregroundStyle(Theme.text2)
+            } else {
+                Text("Каталог включится после выбора профиля Jeep Grand Cherokee WK2 с двигателем 3.6 Pentastar в карточке «Автомобиль».")
+                    .font(.caption).foregroundStyle(Theme.text2)
+            }
+            Text("Охват справочника: WK2, включая Overland; фактическая доступность зависит от года, рынка, установленных блоков, опций и версии ПО. Комплектация не выводится достоверно только по названию модели.")
                 .font(.caption).foregroundStyle(Theme.text2)
-            Text("Каталог содержит опубликованные пункты конфигурации и сервисные процедуры. Это не полный заводской дамп BCM и не гарантия наличия каждого пункта на конкретном автомобиле. Опциональное оборудование (камеры, ACC, пневмоподвеска, аудиосистема и др.) отмечается как условие применимости, а не как гарантированно установленное.")
+            Text("Каталог содержит справочные пункты конфигурации и сервисные процедуры, а не готовые команды записи. До подтверждения адреса BCM, номера детали и идентификаторов ПО все пункты имеют статус «совместимость не подтверждена».")
                 .font(.caption).foregroundStyle(Theme.text2)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
@@ -3848,7 +3873,7 @@ struct WK2VehicleCatalogView: View {
                     }
                 }
             }
-            Text("Записей в справочном каталоге: \(filtered.count)")
+            Text(isWK2Profile ? "Записей в справочном каталоге: \(filtered.count)" : "Каталог ожидает выбора автомобиля")
                 .font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
             ForEach(filtered) { item in
                 VStack(alignment: .leading, spacing: 5) {
@@ -3887,10 +3912,20 @@ struct VehicleIdentityCard: View {
     @AppStorage("vehicle.model") private var model = ""
     @AppStorage("vehicle.year") private var year = ""
     @AppStorage("vehicle.engine") private var engine = ""
+    @AppStorage("vehicle.trim") private var trim = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: "Автомобиль", subtitle: "Данные для точного подбора профилей кодирования")
+            Button {
+                make = "Jeep"
+                model = "Grand Cherokee WK2"
+                engine = "3.6 Pentastar V6"
+                trim = "Overland"
+            } label: {
+                Label("Выбрать Jeep Grand Cherokee WK2 3.6 Overland", systemImage: "car.side.fill")
+            }
+            .buttonStyle(GhostButtonStyle(color: Theme.accent))
             HStack {
                 Image(systemName: "barcode.viewfinder").foregroundStyle(Theme.accent)
                 VStack(alignment: .leading, spacing: 2) {
@@ -3908,7 +3943,8 @@ struct VehicleIdentityCard: View {
                 TextField("Год выпуска", text: $year).keyboardType(.numberPad).fieldStyle()
                 TextField("Двигатель / объём", text: $engine).fieldStyle()
             }
-            Text("VIN считывается автоматически при подключении, если автомобиль и адаптер поддерживают стандартный запрос. Марку, модель, год и двигатель проверьте и заполните вручную: один VIN не гарантирует точное определение комплектации или установленных блоков.")
+            TextField("Комплектация (например, Overland)", text: $trim).fieldStyle()
+            Text("VIN считывается автоматически при подключении, если автомобиль и адаптер поддерживают стандартный запрос. Год и комплектацию подтвердите по документам или VIN: один VIN не гарантирует точное определение установленного оборудования.")
                 .font(.caption).foregroundStyle(Theme.text2)
         }
         .card()
@@ -3932,13 +3968,13 @@ struct CodingView: View {
             SafetyNote()
 
             Label {
-                Text("Приложение не содержит готовых таблиц кодирования: у каждой марки, модели и года они разные, а неверная запись опасна. Добавьте профили из проверенной документации на ваш автомобиль.")
+                Text("Справочный каталог WK2 3.6 встроен ниже и подбирается по профилю автомобиля. Для реального чтения и записи BCM нужны подтверждённые адреса, DID и варианты кодирования именно для установленного блока; неподтверждённые команды не отправляются.")
                     .font(.footnote).foregroundStyle(Theme.text2)
             } icon: { Image(systemName: "info.circle").foregroundStyle(Theme.accent) }
             .card()
 
             SectionHeader(title: "Автоматическое обнаружение блоков")
-            Text("Поиск выполняется в режиме чтения: приложение проверяет стандартные UDS/CAN-адреса 7E0–7E7 и не отправляет команды изменения настроек.")
+            Text("Текущий автопоиск проверяет только диапазон 7E0–7E7 (обычно силовые блоки). Он не является поиском BCM на Jeep WK2. Для BCM нужен отдельный подтверждённый профиль адресации FCA/Chrysler и совместимый адаптер; приложение не будет угадывать адреса и выдавать отсутствие ответа за отсутствие блока.")
                 .font(.footnote).foregroundStyle(Theme.text2).card()
             Button {
                 Task { await kit.scanECUs(obd: obd) }
