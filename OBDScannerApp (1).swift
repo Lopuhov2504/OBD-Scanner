@@ -1780,6 +1780,76 @@ struct AIMechanicView: View {
         obd.codes.sorted { $0.code < $1.code }
     }
 
+    private var urgentSymptoms: [String] {
+        symptoms.filter {
+            $0 == "Перегрев двигателя" || $0 == "Дым из выхлопа" ||
+            $0 == "Посторонний шум" || $0 == "Потеря мощности"
+        }.sorted()
+    }
+
+    private var liveWarnings: [String] {
+        var warnings: [String] = []
+        if let coolant = obd.liveValues[0x05], coolant >= 115 {
+            warnings.append("Температура охлаждающей жидкости \(Int(coolant)) °C — остановитесь безопасно и дайте двигателю остыть.")
+        }
+        if let voltage = obd.liveValues[0x42], voltage < 11.8 {
+            warnings.append(String(format: "Напряжение бортсети низкое: %.1f В. Проверьте аккумулятор и систему зарядки.", voltage))
+        } else if let voltage = obd.liveValues[0x42], voltage > 15.2 {
+            warnings.append(String(format: "Напряжение бортсети повышено: %.1f В. Проверьте систему зарядки.", voltage))
+        }
+        return warnings
+    }
+
+    private var riskLevel: Severity {
+        if sortedCodes.contains(where: { $0.info.severity == .critical }) ||
+            symptoms.contains("Перегрев двигателя") ||
+            symptoms.contains("Посторонний шум") ||
+            (obd.liveValues[0x05] ?? 0) >= 120 {
+            return .critical
+        }
+        if !sortedCodes.isEmpty || !symptoms.isEmpty || !liveWarnings.isEmpty {
+            return .warning
+        }
+        return .info
+    }
+
+    private var evidenceCount: Int {
+        (obd.hasScanned ? 1 : 0) +
+        (obd.isConnected ? 1 : 0) +
+        (obd.freezeFrame.isEmpty ? 0 : 1) +
+        (!obd.liveValues.isEmpty ? 1 : 0) +
+        (!symptoms.isEmpty ? 1 : 0)
+    }
+
+    private var prioritizedChecks: [String] {
+        var items: [String] = []
+        if riskLevel == .critical {
+            items.append("Не продолжайте движение при перегреве, сильном механическом стуке или иных опасных симптомах. Остановитесь в безопасном месте.")
+        }
+        if !liveWarnings.isEmpty {
+            items.append(contentsOf: liveWarnings)
+        }
+        if !sortedCodes.isEmpty {
+            items.append("Сначала разберите сохранённые и ожидающие DTC, затем сопоставьте их с Freeze Frame. Не стирайте ошибки до сохранения отчёта.")
+        }
+        if symptoms.contains("АКПП переключается с рывками") {
+            items.append("Проверьте TCM отдельным сканером, поддерживающим Jeep/FCA: стандартный OBD-II не подтверждает состояние коробки.")
+        }
+        if symptoms.contains("Двигатель троит / вибрирует") {
+            items.append("Проверьте счётчики пропусков по цилиндрам, свечи, катушки и форсунки; не заменяйте детали только по симптомам.")
+        }
+        if items.isEmpty && obd.hasScanned {
+            items.append("По полученным стандартным данным явных приоритетных отклонений не выявлено. При жалобах выполните расширенную проверку фирменных блоков.")
+        }
+        return Array(NSOrderedSet(array: items)) as? [String] ?? items
+    }
+
+    private var freezeSummary: [(String, String)] {
+        obd.freezeFrame.map { item in
+            (item.title, String(format: "%.1f %@", item.value, item.unit))
+        }
+    }
+
     private var uniqueCauses: [String] {
         Array(Set(sortedCodes.flatMap { $0.info.causes })).sorted()
     }
@@ -1827,6 +1897,33 @@ struct AIMechanicView: View {
                 TextField("Дополнительные наблюдения (необязательно)", text: $extraNotes, axis: .vertical)
                     .lineLimit(2...4)
                     .fieldStyle()
+            }
+            .card()
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 9) {
+                    Image(systemName: riskLevel.icon)
+                        .font(.title2).foregroundStyle(riskLevel.color)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Приоритет внимания").font(.caption).foregroundStyle(Theme.text2)
+                        Text(riskLevel.title).font(.headline).foregroundStyle(riskLevel.color)
+                    }
+                    Spacer()
+                    Text("ДАННЫХ: \(evidenceCount)/5")
+                        .font(.caption2.monospaced().bold()).foregroundStyle(Theme.accent)
+                }
+                Text("Оценка строится только по считанным кодам, выбранным симптомам и доступным датчикам. Это не процент исправности автомобиля.")
+                    .font(.caption).foregroundStyle(Theme.text2)
+                if !prioritizedChecks.isEmpty {
+                    SectionHeader(title: "Приоритетный план проверки")
+                    ForEach(Array(prioritizedChecks.enumerated()), id: \.offset) { index, item in
+                        HStack(alignment: .top, spacing: 8) {
+                            Text("\(index + 1)").font(.caption.bold()).foregroundStyle(.white)
+                                .frame(width: 22, height: 22).background(Theme.gradient, in: Circle())
+                            Text(item).font(.subheadline).foregroundStyle(.white.opacity(0.94))
+                        }
+                    }
+                }
             }
             .card()
 
@@ -1894,6 +1991,23 @@ struct AIMechanicView: View {
                                 .background(Theme.gradient, in: Circle())
                             Text(check).font(.subheadline).foregroundStyle(.white.opacity(0.92))
                         }
+                    }
+                }
+                if !freezeSummary.isEmpty {
+                    SectionHeader(title: "Данные Freeze Frame", subtitle: "Снимок параметров, сохранённый ЭБУ в момент регистрации неисправности")
+                    ForEach(Array(freezeSummary.enumerated()), id: \.offset) { _, item in
+                        HStack {
+                            Text(item.0).foregroundStyle(Theme.text2)
+                            Spacer()
+                            Text(item.1).foregroundStyle(.white).font(.subheadline.monospacedDigit())
+                        }
+                    }
+                }
+                if !liveWarnings.isEmpty {
+                    SectionHeader(title: "Предупреждения по датчикам")
+                    ForEach(liveWarnings, id: \.self) { warning in
+                        Label(warning, systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline).foregroundStyle(Theme.warn)
                     }
                 }
                 if !liveSummary.isEmpty {
