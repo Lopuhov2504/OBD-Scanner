@@ -3920,6 +3920,7 @@ struct VehicleIdentityCard: View {
             Button {
                 make = "Jeep"
                 model = "Grand Cherokee WK2"
+                year = "2014"
                 engine = "3.6 Pentastar V6"
                 trim = "Overland"
             } label: {
