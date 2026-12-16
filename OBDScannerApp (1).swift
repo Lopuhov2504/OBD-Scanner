@@ -1653,6 +1653,9 @@ struct BLEListView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(d.name).foregroundStyle(.white).font(.subheadline.weight(.semibold))
                             Text("\(d.rssi) dBm").font(.caption).foregroundStyle(Theme.text2)
+                            if d.name.localizedCaseInsensitiveContains("rokodil") || d.name.localizedCaseInsensitiveContains("scanx") {
+                                Text("Похоже на ROKODIL SCANX · BLE").font(.caption2.weight(.semibold)).foregroundStyle(Theme.ok)
+                            }
                         }
                         Spacer()
                         Image(systemName: "cellularbars", variableValue: min(max(Double(d.rssi + 100) / 60, 0), 1))
@@ -3587,7 +3590,7 @@ struct ECUInfoView: View {
 
             }
             Group {
-            SectionHeader(title: "Другие блоки (UDS)", subtitle: "Поиск по стандартным адресам 7E0–7E7")
+            SectionHeader(title: "Другие блоки (UDS)", subtitle: "Ограниченный поиск по стандартным адресам 7E0–7E7 — не поиск всех модулей Jeep")
             Button { Task { await kit.scanECUs(obd: obd) } } label: { Label("Найти блоки", systemImage: "magnifyingglass") }
                 .buttonStyle(GhostButtonStyle()).dim(!obd.isConnected || kit.busyText != nil)
             ForEach(kit.foundECUs) { e in
@@ -3608,7 +3611,17 @@ struct ECUInfoView: View {
 
             }
             Group {
-            SectionHeader(title: "Блок по адресу", subtitle: "Адреса ABS, подушек, кузова и др. зависят от марки — смотрите в документации")
+            SectionHeader(title: "Jeep WK2 2014 · BCM", subtitle: "Проверка доступности кузовного блока")
+            VStack(alignment: .leading, spacing: 8) {
+                Label("BCM пока не подтверждён", systemImage: "questionmark.circle.fill")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.warn)
+                Text("ROKODIL SCANX подключается по Bluetooth LE и может выполнять стандартные OBD-II запросы. Это само по себе не подтверждает доступ к BCM Jeep. Текущий поиск 7E0–7E7 не является поиском BCM. Для безопасного обнаружения нужны проверенные адреса и маршрутизация FCA/Chrysler для конкретной конфигурации, а также поддержка адаптером нужной CAN-шины.")
+                    .font(.caption).foregroundStyle(Theme.text2)
+                Text("Пока доступно: проверить соединение, считать VIN и диагностические данные стандартного OBD-II. Команды записи и изменения конфигурации не отправляются.")
+                    .font(.caption).foregroundStyle(Theme.text2)
+            }
+            .card()
+            SectionHeader(title: "Блок по адресу", subtitle: "Используйте только адреса, подтверждённые документацией для конкретного блока")
             HStack(spacing: 10) { HexField(title: "Запрос", text: $req); HexField(title: "Ответ", text: $resp) }
             Button { Task { await kit.readECUInfo(request: req, response: resp, obd: obd) } } label: { Label("Прочитать идентификаторы", systemImage: "doc.text.magnifyingglass") }
                 .buttonStyle(GhostButtonStyle()).dim(!obd.isConnected || kit.busyText != nil)
@@ -3855,7 +3868,7 @@ struct WK2VehicleCatalogView: View {
                     Pill(text: trim.isEmpty ? "Комплектация не указана" : trim, color: Theme.accent)
                     if !year.isEmpty { Pill(text: year, color: Theme.text2) }
                 }
-                Text("Показан справочный каталог WK2 3.6. Это не подтверждение, что функция присутствует или доступна для записи в конкретном BCM: сначала нужно обнаружить блок и прочитать его идентификаторы.")
+                Text("Профиль выбран: Jeep Grand Cherokee WK2 2014, 3.6 Pentastar, Overland. Показан справочный каталог WK2. Он не подтверждает наличие функций или возможность записи в BCM: сначала требуется идентифицировать установленный блок и проверить его конфигурацию.")
                     .font(.caption).foregroundStyle(Theme.text2)
             } else {
                 Text("Каталог включится после выбора профиля Jeep Grand Cherokee WK2 с двигателем 3.6 Pentastar в карточке «Автомобиль».")
