@@ -2835,6 +2835,16 @@ let profileTemplateJSON = """
 """
 
 @MainActor
+struct WK2ModuleRecord: Identifiable, Codable {
+    var id: String { request }
+    let request: String
+    let response: String
+    let partNumber: String
+    let softwareNumber: String
+    let vin: String
+    let scannedAt: Date
+}
+
 final class ServiceKit: ObservableObject {
     @Published var functions: [FunctionProfile] = [] { didSet { save(functions, "sk.functions") } }
     @Published var routines: [RoutineProfile] = [] { didSet { save(routines, "sk.routines") } }
@@ -2850,6 +2860,7 @@ final class ServiceKit: ObservableObject {
     @Published var supportedCapabilities: [OBDPIDCapability] = []
     @Published var ecuInfo: [InfoItem] = []
     @Published var ecuInfoByAddress: [String: [InfoItem]] = [:]
+    @Published var wk2ModuleInventory: [WK2ModuleRecord] = []
 
     @Published var dumpProgress = 0.0
     @Published var dumpBytes = 0
@@ -2860,6 +2871,7 @@ final class ServiceKit: ObservableObject {
         functions = load("sk.functions") ?? []
         routines = load("sk.routines") ?? []
         backups = load("sk.backups") ?? []
+        wk2ModuleInventory = load("sk.wk2.module.inventory") ?? []
     }
 
     private func save<T: Encodable>(_ value: T, _ key: String) {
@@ -2988,6 +3000,32 @@ final class ServiceKit: ObservableObject {
             self.ecuInfoByAddress[r] = items
             return items.isEmpty ? "Блок не отдал стандартные идентификаторы (многие блоки закрывают их)." : nil
         }
+    }
+
+    // Jeep WK2: сохраняем только обнаруженные адреса и реально считанные идентификаторы.
+    func saveWK2ModuleInventory(obd: OBDService) -> String {
+        guard !foundECUs.isEmpty else { return "Сначала выполните поиск ECU 7E0–7E7." }
+        let now = Date()
+        for ecu in foundECUs {
+            let items = ecuInfoByAddress[ecu.request] ?? []
+            let part = items.first(where: { $0.title == "Номер детали (производитель)" })?.value ?? ""
+            let software = items.first(where: { $0.title == "Номер ПО блока" })?.value
+                ?? items.first(where: { $0.title == "Версия ПО блока" })?.value ?? ""
+            let record = WK2ModuleRecord(request: ecu.request, response: ecu.response,
+                partNumber: part, softwareNumber: software, vin: obd.vin, scannedAt: now)
+            if let index = wk2ModuleInventory.firstIndex(where: { $0.request == ecu.request }) {
+                wk2ModuleInventory[index] = record
+            } else {
+                wk2ModuleInventory.append(record)
+            }
+        }
+        save(wk2ModuleInventory, "sk.wk2.module.inventory")
+        return "Сохранено блоков: \(foundECUs.count). Названия неизвестных модулей не предполагаются."
+    }
+
+    func removeWK2ModuleRecord(request: String) {
+        wk2ModuleInventory.removeAll { $0.request == request }
+        save(wk2ModuleInventory, "sk.wk2.module.inventory")
     }
 
     // Скрытые функции
@@ -3848,6 +3886,49 @@ struct ECUInfoView: View {
                 }
                 .buttonStyle(.plain)
             }
+
+            if !kit.foundECUs.isEmpty {
+                Button {
+                    kit.message = kit.saveWK2ModuleInventory(obd: obd)
+                } label: {
+                    Label("Сохранить найденные блоки", systemImage: "tray.and.arrow.down")
+                }
+                .buttonStyle(GhostButtonStyle())
+            }
+
+            SectionHeader(title: "Паспорт обнаруженных модулей", subtitle: "Локальная история результатов чтения")
+            if kit.wk2ModuleInventory.isEmpty {
+                Text("Сохранённых модулей пока нет. Выполните поиск ECU и сохраните найденные адреса.")
+                    .font(.caption).foregroundStyle(Theme.text2).card()
+            } else {
+                ForEach(kit.wk2ModuleInventory) { module in
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text("ECU \(module.request) → \(module.response)")
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                            Spacer()
+                            Text("Адрес найден").font(.caption2).foregroundStyle(Theme.warn)
+                        }
+                        Text(module.partNumber.isEmpty ? "Номер детали: не считан" : "Номер детали: \(module.partNumber)")
+                            .font(.caption).foregroundStyle(Theme.text2)
+                        if !module.softwareNumber.isEmpty {
+                            Text("ПО: \(module.softwareNumber)").font(.caption).foregroundStyle(Theme.text2)
+                        }
+                        if !module.vin.isEmpty {
+                            Text("VIN: \(module.vin)").font(.caption2.monospaced()).foregroundStyle(Theme.text2)
+                        }
+                        Text("Дата: \(module.scannedAt.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.caption2).foregroundStyle(Theme.text2)
+                    }
+                    .card()
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            kit.removeWK2ModuleRecord(request: module.request)
+                        } label: { Label("Удалить запись", systemImage: "trash") }
+                    }
+                }
+            }
+
 
             }
             Group {
