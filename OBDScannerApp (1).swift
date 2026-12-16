@@ -1841,7 +1841,7 @@ struct AIMechanicView: View {
         if items.isEmpty && obd.hasScanned {
             items.append("По полученным стандартным данным явных приоритетных отклонений не выявлено. При жалобах выполните расширенную проверку фирменных блоков.")
         }
-        return Array(NSOrderedSet(array: items)) as? [String] ?? items
+        return items
     }
 
     private var freezeSummary: [(String, String)] {
