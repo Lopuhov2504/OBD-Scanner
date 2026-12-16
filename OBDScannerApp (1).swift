@@ -10,6 +10,7 @@ import SwiftUI
 import CoreBluetooth
 import Network
 import UIKit
+import UserNotifications
 
 // MARK: - Точка входа
 
@@ -3042,6 +3043,172 @@ struct MaintenanceLogView: View {
     }
 }
 
+// MARK: - Напоминания о техническом обслуживании
+
+struct MaintenanceReminder: Identifiable, Codable {
+    var id = UUID()
+    var title: String
+    var dueDate: Date?
+    var dueMileage: Int?
+}
+
+struct MaintenanceRemindersView: View {
+    @AppStorage("obdscanner.maintenance.reminders") private var storedReminders = "[]"
+    @AppStorage("obdscanner.maintenance.records") private var storedRecords = "[]"
+    @State private var reminders: [MaintenanceReminder] = []
+    @State private var title = "Замена масла"
+    @State private var useDate = true
+    @State private var dueDate = Calendar.current.date(byAdding: .month, value: 6, to: Date()) ?? Date()
+    @State private var mileageText = ""
+    @State private var notificationStatus = "Уведомления не запрашивались"
+
+    private let categories = [
+        "Замена масла", "Масляный фильтр", "Воздушный фильтр",
+        "Салонный фильтр", "Свечи зажигания", "Тормозная система",
+        "Охлаждающая жидкость", "Трансмиссия", "Аккумулятор", "Шины", "Другое"
+    ]
+
+    private var currentMileage: Int? {
+        guard let data = storedRecords.data(using: .utf8),
+              let records = try? JSONDecoder().decode([MaintenanceRecord].self, from: data) else { return nil }
+        return records.compactMap(\.mileage).max()
+    }
+
+    private func persist() {
+        guard let data = try? JSONEncoder().encode(reminders),
+              let json = String(data: data, encoding: .utf8) else { return }
+        storedReminders = json
+    }
+
+    private func status(for reminder: MaintenanceReminder) -> (String, Color) {
+        if let date = reminder.dueDate {
+            let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: Date()),
+                                                        to: Calendar.current.startOfDay(for: date)).day ?? 0
+            if days < 0 { return ("Просрочено по дате", Theme.bad) }
+            if days <= 30 { return (days == 0 ? "Срок сегодня" : "Скоро · через \(days) дн.", Theme.warn) }
+        }
+        if let due = reminder.dueMileage, let current = currentMileage {
+            if current >= due { return ("Пора обслужить · пробег", Theme.bad) }
+            if due - current <= 1000 { return ("Скоро · осталось \((due - current).formatted()) км", Theme.warn) }
+        }
+        if reminder.dueMileage != nil && currentMileage == nil {
+            return ("Укажите пробег в журнале", Theme.warn)
+        }
+        return ("В норме", Theme.ok)
+    }
+
+    private func scheduleDateNotifications(for reminder: MaintenanceReminder) {
+        guard let date = reminder.dueDate else { return }
+        let center = UNUserNotificationCenter.current()
+        let content = UNMutableNotificationContent()
+        content.title = "Напоминание о ТО"
+        content.body = "Плановое обслуживание: \(reminder.title)"
+        content.sound = .default
+
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        if let dayBefore = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: date)),
+           dayBefore >= today {
+            let components = calendar.dateComponents([.year, .month, .day], from: dayBefore)
+            let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+            center.add(UNNotificationRequest(identifier: "\(reminder.id.uuidString)-before", content: content, trigger: trigger))
+        }
+        if calendar.startOfDay(for: date) >= today {
+            let components = calendar.dateComponents([.year, .month, .day], from: date)
+            let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+            center.add(UNNotificationRequest(identifier: "\(reminder.id.uuidString)-due", content: content, trigger: trigger))
+        }
+    }
+
+    private func addReminder() {
+        let km = Int(mileageText)
+        guard useDate || km != nil else { return }
+        let reminder = MaintenanceReminder(title: title, dueDate: useDate ? dueDate : nil, dueMileage: km)
+        reminders.insert(reminder, at: 0)
+        persist()
+        if useDate {
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+                DispatchQueue.main.async {
+                    notificationStatus = granted ? "Уведомления включены" : "Разрешите уведомления в настройках iPhone"
+                }
+                if granted { scheduleDateNotifications(for: reminder) }
+            }
+        }
+        mileageText = ""
+        Haptics.success()
+    }
+
+    var body: some View {
+        Screen(title: "Напоминания ТО") {
+            SectionHeader(title: "Следующее обслуживание", subtitle: "Укажите дату и/или целевой пробег")
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("Вид обслуживания", selection: $title) {
+                    ForEach(categories, id: \.self) { Text($0).tag($0) }
+                }
+                .tint(Theme.accent)
+                Toggle("Напомнить по дате", isOn: $useDate).tint(Theme.accent)
+                if useDate {
+                    DatePicker("Дата обслуживания", selection: $dueDate, in: Date()..., displayedComponents: .date)
+                        .tint(Theme.accent)
+                }
+                TextField("Пробег для ТО, км (необязательно)", text: $mileageText)
+                    .keyboardType(.numberPad).fieldStyle()
+                Button(action: addReminder) {
+                    Label("Добавить напоминание", systemImage: "bell.badge")
+                }
+                .buttonStyle(GlowButtonStyle())
+                Text(notificationStatus).font(.caption).foregroundStyle(Theme.text2)
+            }
+            .card(padding: 13)
+
+            SectionHeader(title: "План обслуживания", subtitle: "Пробег сравнивается с последней записью в журнале")
+            if reminders.isEmpty {
+                Label("Напоминаний пока нет. Добавьте дату или целевой пробег.", systemImage: "calendar.badge.clock")
+                    .font(.subheadline).foregroundStyle(Theme.text2).card()
+            } else {
+                ForEach(reminders) { reminder in
+                    let state = status(for: reminder)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text(reminder.title).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                            Spacer()
+                            Circle().fill(state.1).frame(width: 8, height: 8)
+                        }
+                        if let date = reminder.dueDate {
+                            Label(date.formatted(date: .long, time: .omitted), systemImage: "calendar")
+                                .font(.caption).foregroundStyle(Theme.text2)
+                        }
+                        if let km = reminder.dueMileage {
+                            Label("Целевой пробег: \(km.formatted()) км", systemImage: "speedometer")
+                                .font(.caption).foregroundStyle(Theme.text2)
+                        }
+                        Text(state.0).font(.caption.weight(.semibold)).foregroundStyle(state.1)
+                        HStack {
+                            Spacer()
+                            Button(role: .destructive) {
+                                UNUserNotificationCenter.current().removePendingNotificationRequests(
+                                    withIdentifiers: ["\(reminder.id.uuidString)-before", "\(reminder.id.uuidString)-due"])
+                                reminders.removeAll { $0.id == reminder.id }
+                                persist()
+                            } label: { Label("Выполнено / удалить", systemImage: "checkmark.circle") }
+                            .font(.caption)
+                        }
+                    }
+                    .card(padding: 13)
+                }
+            }
+            Text("Уведомления по дате работают через локальные уведомления iPhone. Контроль пробега выполняется только по пробегу, который вы вручную внесли в журнал: приложение не отслеживает одометр в фоне.")
+                .font(.caption).foregroundStyle(Theme.text2)
+        }
+        .onAppear {
+            if let data = storedReminders.data(using: .utf8),
+               let saved = try? JSONDecoder().decode([MaintenanceReminder].self, from: data) {
+                reminders = saved
+            }
+        }
+    }
+}
+
 struct ServiceHomeView: View {
     @EnvironmentObject var obd: OBDService
 
@@ -3056,6 +3223,7 @@ struct ServiceHomeView: View {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
                             ServiceTile(title: "Готовность к техосмотру", subtitle: "Мониторы систем выбросов", icon: "checkmark.shield") { ReadinessView() }
                             ServiceTile(title: "История обслуживания", subtitle: "Масло, фильтры, пробег и расходы", icon: "book.closed") { MaintenanceLogView() }
+                            ServiceTile(title: "Напоминания ТО", subtitle: "Сроки и плановый пробег", icon: "bell.badge") { MaintenanceRemindersView() }
                             ServiceTile(title: "Блоки и версии ПО", subtitle: "Калибровка, номера прошивок", icon: "cpu") { ECUInfoView() }
                             ServiceTile(title: "Калибровки и адаптации", subtitle: "Процедуры по вашим профилям", icon: "slider.horizontal.3", expert: true) { CalibrationView() }
                             ServiceTile(title: "Скрытые функции", subtitle: "Кодирование по профилям", icon: "wand.and.stars", expert: true) { CodingView() }
