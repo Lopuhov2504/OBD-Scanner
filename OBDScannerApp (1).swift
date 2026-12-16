@@ -2609,6 +2609,12 @@ struct CompatibilityCatalogView: View {
         guard p.vehicleMake != nil || p.vehicleModel != nil || p.yearFrom != nil || p.yearTo != nil || p.engineCode != nil else {
             return ("Нет критериев совместимости", Theme.text2)
         }
+        if let requiredEngine = p.engineCode, !requiredEngine.isEmpty && engine.isEmpty {
+            return ("Укажите код двигателя для проверки", Theme.warn)
+        }
+        if let requiredECU = p.ecuPartNumber, !requiredECU.isEmpty {
+            return ("Требуется сверка номера ECU: \(requiredECU)", Theme.warn)
+        }
         let matches = (p.vehicleMake == nil || p.vehicleMake!.localizedCaseInsensitiveContains(make) || make.localizedCaseInsensitiveContains(p.vehicleMake!))
             && (p.vehicleModel == nil || p.vehicleModel!.localizedCaseInsensitiveContains(model) || model.localizedCaseInsensitiveContains(p.vehicleModel!))
             && (p.yearFrom == nil || y! >= p.yearFrom!)
@@ -2634,7 +2640,7 @@ struct CompatibilityCatalogView: View {
                             Spacer()
                             Pill(text: result.0, color: result.1)
                         }
-                        Text([p.vehicleMake, p.vehicleModel, p.yearFrom.map(String.init), p.yearTo.map(String.init)]
+                        Text([p.vehicleMake, p.vehicleModel, p.yearFrom.map { String($0) }, p.yearTo.map { String($0) }]
                             .compactMap { $0 }.joined(separator: " · ").isEmpty ? "Автомобильные критерии не заданы" :
                             [p.vehicleMake, p.vehicleModel, p.yearFrom.map(String.init), p.yearTo.map(String.init)].compactMap { $0 }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(Theme.text2)
