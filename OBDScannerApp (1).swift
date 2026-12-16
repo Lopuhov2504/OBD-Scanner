@@ -1558,13 +1558,15 @@ struct AIMechanicView: View {
     }
 
     private var liveSummary: [(String, String)] {
-        [
+        let pids: [(UInt8, String, String)] = [
             (0x0C, "Обороты", "об/мин"),
             (0x0D, "Скорость", "км/ч"),
             (0x05, "Температура ОЖ", "°C"),
             (0x42, "Напряжение", "В")
-        ].compactMap { pid, title, unit in
-            guard let value = obd.liveValues[UInt8(pid)] else { return nil }
+        ]
+        return pids.compactMap { item in
+            let (pid, title, unit) = item
+            guard let value = obd.liveValues[pid] else { return nil }
             let formatted = pid == 0x0C ? String(format: "%.0f", value) : String(format: "%.1f", value)
             return (title, "\(formatted) \(unit)")
         }
@@ -1656,7 +1658,7 @@ struct AIMechanicView: View {
                 }
                 if !liveSummary.isEmpty {
                     SectionHeader(title: "Последние доступные параметры")
-                    ForEach(liveSummary, id: \.0) { item in
+                    ForEach(Array(liveSummary.enumerated()), id: \.offset) { _, item in
                         HStack {
                             Text(item.0).foregroundStyle(Theme.text2)
                             Spacer()
