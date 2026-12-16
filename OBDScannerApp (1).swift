@@ -861,7 +861,6 @@ final class OBDService: ObservableObject {
                 (0x60, "0160"), (0x80, "0180")
             ]
             var supported = Set<UInt8>()
-            var visited = Set<UInt8>()
 
             for (base, request) in groups {
                 let raw = try await command(request, timeout: 4)
@@ -882,7 +881,6 @@ final class OBDService: ObservableObject {
                         supported.insert(pid)
                     }
                 }
-                visited.insert(base)
                 if bitmap[3] & 0x01 == 0 { break }
             }
 
@@ -2825,7 +2823,6 @@ final class ServiceKit: ObservableObject {
         }
     }
 
-    func scanECUs(obd: OBDService) async {
     func loadOBDCapabilities(obd: OBDService) async {
         await run("Проверка поддерживаемых OBD-II PID…") {
             try await obd.readSupportedOBDPIDs()
@@ -2836,6 +2833,7 @@ final class ServiceKit: ObservableObject {
         }
     }
 
+    func scanECUs(obd: OBDService) async {
         foundECUs = []
         await run("Поиск блоков…") {
             var found: [ECUAddress] = []
