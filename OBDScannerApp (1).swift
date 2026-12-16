@@ -1080,6 +1080,105 @@ struct PulseHero: View {
     }
 }
 
+struct VehicleShowcase: View {
+    let vin: String
+    @State private var make = ""
+    @State private var model = ""
+    @State private var year = ""
+    @State private var imageURL: URL?
+    @State private var lookupMessage = "Определяем автомобиль по VIN"
+
+    private var title: String { [year, make, model].filter { !$0.isEmpty }.joined(separator: " ") }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("ВАШ АВТОМОБИЛЬ").font(.caption.weight(.bold)).tracking(1.5).foregroundStyle(Theme.accent)
+                    Text(title.isEmpty ? "Идентификация по VIN" : title).font(.title3.weight(.bold)).foregroundStyle(.white).lineLimit(2)
+                    Text(lookupMessage).font(.caption).foregroundStyle(Theme.text2)
+                }
+                Spacer()
+                Image(systemName: "checkmark.shield.fill").font(.title2).foregroundStyle(Theme.ok)
+            }
+            ZStack {
+                RoundedRectangle(cornerRadius: 18).fill(LinearGradient(colors: [Color(hex: 0x14233D), Color(hex: 0x090F1D)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                if let imageURL {
+                    AsyncImage(url: imageURL) { phase in
+                        if let image = phase.image { image.resizable().scaledToFit().padding(8) }
+                        else if phase.error != nil { fallbackCar }
+                        else { ProgressView().tint(Theme.accent) }
+                    }
+                } else { fallbackCar }
+            }
+            .frame(height: 168).clipShape(RoundedRectangle(cornerRadius: 18))
+            HStack {
+                Label("VIN", systemImage: "barcode").foregroundStyle(Theme.text2)
+                Spacer()
+                Text(vin).font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(.white).textSelection(.enabled).lineLimit(1)
+            }
+            Text("Фото подбирается по марке и модели. Оно может отличаться от фактического цвета и комплектации автомобиля.")
+                .font(.caption2).foregroundStyle(Theme.text2)
+        }
+        .padding(16)
+        .background(LinearGradient(colors: [Color.white.opacity(0.09), Color.white.opacity(0.035)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 24))
+        .overlay(RoundedRectangle(cornerRadius: 24).stroke(Theme.accent.opacity(0.22), lineWidth: 1))
+        .task(id: vin) { await identifyVehicle() }
+    }
+
+    private var fallbackCar: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "car.side.fill").font(.system(size: 76, weight: .light)).foregroundStyle(Theme.accent.opacity(0.8))
+            Text("Изображение модели загружается").font(.caption).foregroundStyle(Theme.text2)
+        }
+    }
+
+    @MainActor private func identifyVehicle() async {
+        guard vin.count == 17 else { lookupMessage = "Ожидается VIN из 17 символов"; return }
+        do {
+            var c = URLComponents(string: "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/\(vin)")
+            c?.queryItems = [URLQueryItem(name: "format", value: "json")]
+            guard let url = c?.url else { throw URLError(.badURL) }
+            let (data, _) = try await URLSession.shared.data(from: url)
+            guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rows = root["Results"] as? [[String: Any]], let row = rows.first else { throw URLError(.cannotParseResponse) }
+            make = (row["Make"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            model = (row["Model"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            year = (row["ModelYear"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            guard !make.isEmpty || !model.isEmpty else { lookupMessage = "Не удалось определить модель по VIN"; return }
+            lookupMessage = "Автомобиль определён по VIN"
+            await loadRepresentativeImage()
+        } catch { lookupMessage = "Не удалось расшифровать VIN — проверьте интернет" }
+    }
+
+    @MainActor private func loadRepresentativeImage() async {
+        let searchTerm = [year, make, model, "car"].filter { !$0.isEmpty }.joined(separator: " ")
+        guard var c = URLComponents(string: "https://commons.wikimedia.org/w/api.php") else { return }
+        c.queryItems = [
+            URLQueryItem(name: "action", value: "query"), URLQueryItem(name: "generator", value: "search"),
+            URLQueryItem(name: "gsrsearch", value: searchTerm), URLQueryItem(name: "gsrnamespace", value: "6"),
+            URLQueryItem(name: "gsrlimit", value: "10"), URLQueryItem(name: "prop", value: "imageinfo"),
+            URLQueryItem(name: "iiprop", value: "url"), URLQueryItem(name: "iiurlwidth", value: "1000"),
+            URLQueryItem(name: "format", value: "json")
+        ]
+        guard let url = c.url else { return }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let query = root["query"] as? [String: Any],
+                  let pages = query["pages"] as? [String: [String: Any]] else { return }
+            for page in pages.values.sorted(by: { ($0["title"] as? String ?? "") < ($1["title"] as? String ?? "") }) {
+                if let info = (page["imageinfo"] as? [[String: Any]])?.first,
+                   let raw = info["thumburl"] as? String, let url = URL(string: raw) {
+                    imageURL = url
+                    return
+                }
+            }
+            lookupMessage = "Модель определена; фотография не найдена"
+        } catch { lookupMessage = "Модель определена; фотография временно недоступна" }
+    }
+}
+
 struct ConnectView: View {
     @EnvironmentObject var obd: OBDService
     @State private var kind: LinkKind = .ble
@@ -1101,6 +1200,7 @@ struct ConnectView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         hero
+                        if obd.isConnected && obd.vin.count == 17 { VehicleShowcase(vin: obd.vin) }
                         kindPicker
                         if kind == .ble { BLEListView(ble: obd.ble) } else { wifiCard }
                         if hasProblem { problemCard }
@@ -1117,15 +1217,22 @@ struct ConnectView: View {
     }
 
     private var hero: some View {
-        VStack(spacing: 6) {
-            PulseHero(color: statusColor, icon: obd.isConnected ? "car.fill" : "antenna.radiowaves.left.and.right")
-            Text("OBD Сканер")
-                .font(.system(size: 32, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
-            Pill(text: obd.isConnected ? obd.status : (obd.isConnecting ? "Подключение…" : "Не подключено"),
-                 color: statusColor,
-                 icon: obd.isConnected ? "checkmark.circle.fill" : (obd.isConnecting ? "arrow.triangle.2.circlepath" : "bolt.slash"))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("OBD SCANNER").font(.caption.weight(.bold)).tracking(2.2).foregroundStyle(Theme.accent)
+                    Text("Диагностика\nавтомобиля").font(.system(size: 31, weight: .bold, design: .rounded)).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
+                    Pill(text: obd.isConnected ? obd.status : (obd.isConnecting ? "Подключение…" : "Ожидание подключения"), color: statusColor,
+                         icon: obd.isConnected ? "checkmark.circle.fill" : (obd.isConnecting ? "arrow.triangle.2.circlepath" : "bolt.slash"))
+                }
+                Spacer(minLength: 0)
+                PulseHero(color: statusColor, icon: obd.isConnected ? "car.side.fill" : "wave.3.right").scaleEffect(0.78).frame(width: 128, height: 128)
+            }
+            Text("Профессиональный доступ к данным электронных систем").font(.subheadline).foregroundStyle(Theme.text2)
         }
+        .padding(18)
+        .background(LinearGradient(colors: [Color(hex: 0x172A49), Color(hex: 0x0B1325)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 24))
+        .overlay(RoundedRectangle(cornerRadius: 24).stroke(Theme.stroke, lineWidth: 1))
         .padding(.top, 8)
     }
 
