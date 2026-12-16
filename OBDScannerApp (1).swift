@@ -2746,6 +2746,19 @@ extension OBDService {
         }
     }
 
+    /// Read-only probe for an explicitly supplied 11-bit CAN request/response pair.
+    /// No FCA address assumptions are made by the application.
+    func probeECU(request: String, response: String) async -> Bool {
+        do {
+            return try await withECU(request: request, response: response) { () async throws -> Bool in
+                let raw = try await command("3E00", timeout: 2.0)
+                return !payloads(from: raw).isEmpty
+            }
+        } catch {
+            return false
+        }
+    }
+
     func readVoltage() async -> Double? {
         guard isConnected else { return nil }
         let raw = try? await exclusive { () async throws -> String in try await command("0142", timeout: 3) }
@@ -2982,6 +2995,27 @@ final class ServiceKit: ObservableObject {
             return found.isEmpty
                 ? "На адресах 7E0–7E7 блоки не ответили на UDS. Укажите адрес вручную."
                 : "Найдено блоков: \(found.count)"
+        }
+    }
+
+    /// Checks one manually supplied address pair using TesterPresent only.
+    /// Addresses must come from verified documentation for the exact vehicle/interface.
+    func scanManualECU(request: String, response: String, obd: OBDService) async {
+        guard let req = addr(request), let resp = addr(response),
+              req <= 0x7FF, resp <= 0x7FF, req != resp else {
+            message = "Укажите два разных 11-битных CAN ID в HEX (000–7FF), взятых из документации на конкретный блок."
+            return
+        }
+        let requestHex = String(format: "%03X", req)
+        let responseHex = String(format: "%03X", resp)
+        await run("Проверка указанного ECU…") {
+            guard await obd.probeECU(request: requestHex, response: responseHex) else {
+                return "Ответа по паре \(requestHex) → \(responseHex) нет. Это не доказывает отсутствие блока: адресация, шлюз или адаптер могут не поддерживаться."
+            }
+            if !self.foundECUs.contains(where: { $0.request == requestHex && $0.response == responseHex }) {
+                self.foundECUs.append(ECUAddress(request: requestHex, response: responseHex))
+            }
+            return "Блок ответил на диагностический TesterPresent по паре \(requestHex) → \(responseHex). Считайте идентификаторы для уточнения типа ECU."
         }
     }
 
@@ -3985,6 +4019,8 @@ struct ECUInfoView: View {
     @EnvironmentObject var kit: ServiceKit
     @State private var req = "7E0"
     @State private var resp = "7E8"
+    @State private var manualRequest = ""
+    @State private var manualResponse = ""
 
     var body: some View {
         Screen(title: "Блоки и версии ПО") {
@@ -4048,6 +4084,33 @@ struct ECUInfoView: View {
             SectionHeader(title: "Другие блоки (UDS)", subtitle: "Ограниченный поиск по стандартным адресам 7E0–7E7 — не поиск всех модулей Jeep")
             Button { Task { await kit.scanECUs(obd: obd) } } label: { Label("Найти блоки", systemImage: "magnifyingglass") }
                 .buttonStyle(GhostButtonStyle()).dim(!obd.isConnected || kit.busyText != nil)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Проверка дополнительного адреса ECU")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                Text("Введите пару CAN ID из проверенной документации FCA/Jeep или отчёта совместимого сканера. Приложение не перебирает неизвестные адреса и не угадывает адрес BCM.")
+                    .font(.caption).foregroundStyle(Theme.text2)
+                HStack(spacing: 10) {
+                    TextField("Request ID, HEX", text: $manualRequest)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .font(.system(.body, design: .monospaced))
+                        .fieldStyle()
+                    TextField("Response ID, HEX", text: $manualResponse)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .font(.system(.body, design: .monospaced))
+                        .fieldStyle()
+                }
+                Button {
+                    Task { await kit.scanManualECU(request: manualRequest, response: manualResponse, obd: obd) }
+                } label: {
+                    Label("Проверить указанную пару", systemImage: "waveform.path.ecg")
+                }
+                .buttonStyle(GhostButtonStyle())
+                .dim(!obd.isConnected || kit.busyText != nil)
+            }
+            .card()
             ForEach(kit.foundECUs) { e in
                 Button {
                     req = e.request; resp = e.response
