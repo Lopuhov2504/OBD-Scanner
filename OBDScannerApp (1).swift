@@ -847,7 +847,7 @@ final class OBDService: ObservableObject {
             if items.isEmpty {
                 infoMessage = "ЭБУ не предоставил данные Freeze Frame для стандартных PID. Это не означает отсутствие стоп-кадра в производительских блоках."
             } else {
-                infoMessage = "Получено параметров Freeze Frame: \\(items.count)."
+                infoMessage = "Получено параметров Freeze Frame: \(items.count)."
             }
         }
     }
@@ -857,8 +857,8 @@ final class OBDService: ObservableObject {
     func makeDiagnosticPDF() throws -> URL {
         let page = CGRect(x: 0, y: 0, width: 595, height: 842)
         let renderer = UIGraphicsPDFRenderer(bounds: page)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("OBD-Scanner-Report-\\(Int(Date().timeIntervalSince1970)).pdf")
-        let paragraphs = reportText.components(separatedBy: "\\n")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("OBD-Scanner-Report-\(Int(Date().timeIntervalSince1970)).pdf")
+        let paragraphs = reportText.components(separatedBy: "\n")
         try renderer.writePDF(to: url) { context in
             var y: CGFloat = 48
             context.beginPage()
@@ -2028,7 +2028,7 @@ struct DiagnosticsView: View {
             .buttonStyle(GhostButtonStyle())
             Button {
                 do { pdfURL = try obd.makeDiagnosticPDF() }
-                catch { obd.lastError = "Не удалось создать PDF: \\(error.localizedDescription)" }
+                catch { obd.lastError = "Не удалось создать PDF: \(error.localizedDescription)" }
             } label: {
                 Label("Создать PDF-отчёт", systemImage: "doc.richtext")
             }
