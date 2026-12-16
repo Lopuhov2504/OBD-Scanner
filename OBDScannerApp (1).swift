@@ -1412,15 +1412,15 @@ struct ConnectView: View {
             Text("Профессиональный доступ к данным электронных систем").font(.subheadline).foregroundStyle(Theme.text2)
         }
         .padding(20)
-        .background(
+        .background {
             ZStack(alignment: .topTrailing) {
                 LinearGradient(colors: [Color(hex: 0x172A3C), Color(hex: 0x090E19), Color(hex: 0x15102D)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
                 Circle().fill(Theme.accent.opacity(0.13)).frame(width: 190, height: 190).blur(radius: 45).offset(x: 55, y: -65)
                 Circle().stroke(Color.white.opacity(0.055), lineWidth: 1).frame(width: 210, height: 210).offset(x: 70, y: -90)
-            },
-            in: RoundedRectangle(cornerRadius: 26, style: .continuous)
-        )
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 26).stroke(LinearGradient(colors: [Theme.accent.opacity(0.42), Color.white.opacity(0.06), Theme.accent2.opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
         .shadow(color: Theme.accent2.opacity(0.16), radius: 24, y: 12)
         .padding(.top, 8)
@@ -1906,8 +1906,12 @@ struct DiagnosticsView: View {
             Button {
                 Task {
                     freezeLoading = true
-                    await obd.readFreezeFrame()
-                    freezeLoading = false
+                    defer { freezeLoading = false }
+                    do {
+                        try await obd.readFreezeFrame()
+                    } catch {
+                        obd.lastError = error.localizedDescription
+                    }
                 }
             } label: {
                 HStack {
