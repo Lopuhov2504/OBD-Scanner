@@ -132,6 +132,18 @@ struct BLEDevice: Identifiable, Equatable {
     let id: UUID
     let name: String
     var rssi: Int
+
+    /// Название BLE-устройства — только подсказка, а не подтверждение модели адаптера.
+    var adapterHint: String {
+        let value = name.lowercased()
+        if value.contains("rokodil") || value.contains("scanx") {
+            return "Возможно, Rokodil SCANX · ELM327 BLE"
+        }
+        if value.contains("elm") || value.contains("obd") || value.contains("obdii") {
+            return "Похоже на OBD-II адаптер · модель не подтверждена"
+        }
+        return "Bluetooth LE устройство · тип не определён"
+    }
 }
 
 enum LinkKind: String, CaseIterable, Identifiable {
@@ -436,6 +448,7 @@ final class OBDService: ObservableObject {
     @Published var isConnecting = false
     @Published var isWorking = false
     @Published var protocolName = ""
+    @Published var connectedAdapterName = ""
     @Published var vin = ""
     @Published var log: [String] = []
 
@@ -514,6 +527,7 @@ final class OBDService: ObservableObject {
         transport = t
         t.onReceive = { [weak self] s in Task { @MainActor in self?.handleIncoming(s) } }
         t.onClosed = { [weak self] in Task { @MainActor in self?.handleClosed() } }
+        connectedAdapterName = name
         status = "Инициализация адаптера…"
         Task {
             do {
@@ -546,6 +560,7 @@ final class OBDService: ObservableObject {
         isConnected = false
         isConnecting = false
         protocolName = ""
+        connectedAdapterName = ""
         status = "Не подключено"
     }
 
@@ -1652,7 +1667,8 @@ struct BLEListView: View {
                             .background(Theme.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(d.name).foregroundStyle(.white).font(.subheadline.weight(.semibold))
-                            Text("\(d.rssi) dBm").font(.caption).foregroundStyle(Theme.text2)
+                            Text(d.adapterHint).font(.caption).foregroundStyle(Theme.accent)
+                            Text("\(d.rssi) dBm").font(.caption2).foregroundStyle(Theme.text2)
                             if d.name.localizedCaseInsensitiveContains("rokodil") || d.name.localizedCaseInsensitiveContains("scanx") {
                                 Text("Похоже на ROKODIL SCANX · BLE").font(.caption2.weight(.semibold)).foregroundStyle(Theme.ok)
                             }
@@ -3579,6 +3595,31 @@ struct ECUInfoView: View {
         Screen(title: "Блоки и версии ПО") {
             KitStatus()
             if !obd.isConnected { NeedConnection() }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionHeader(title: "Профиль подключения Jeep WK2", subtitle: "Grand Cherokee 2014 · 3.6 Pentastar · Overland")
+                HStack {
+                    Text("Адаптер")
+                    Spacer()
+                    Text(obd.isConnected ? obd.connectedAdapterName : "Не подключён")
+                        .foregroundStyle(obd.isConnected ? Theme.ok : Theme.text2)
+                }
+                .font(.subheadline)
+                HStack {
+                    Text("Протокол автомобиля")
+                    Spacer()
+                    Text(obd.protocolName.isEmpty ? "Не определён" : obd.protocolName)
+                        .foregroundStyle(Theme.accent)
+                }
+                .font(.subheadline)
+                Text("BCM: отдельная проверка пока не выполнена. Текущий поиск 7E0–7E7 проверяет ограниченный набор диагностических адресов и не является поиском BCM Jeep/FCA. По одному названию Rokodil SCANX нельзя подтвердить поддержку доступа к кузовной CAN-шине или шлюзу.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.warn)
+                Text("Сначала используйте стандартную диагностику и сохраните VIN/протокол. Для подтверждённого доступа к BCM потребуется совместимый FCA-интерфейс и проверенная адресация именно для WK2 2014. Команды записи конфигурации не отправляются.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.text2)
+            }
+            .card()
 
             Group {
             SectionHeader(title: "Калибровка двигателя (OBD-II)", subtitle: "Идентификатор прошивки и контрольная сумма")
