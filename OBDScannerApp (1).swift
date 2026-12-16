@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import Charts
 import CoreBluetooth
 import Network
 import UIKit
@@ -137,6 +138,13 @@ enum LinkKind: String, CaseIterable, Identifiable {
     case ble = "Bluetooth LE"
     case wifi = "Wi-Fi"
     var id: String { rawValue }
+}
+
+struct LiveSample: Identifiable {
+    let id = UUID()
+    let pid: UInt8
+    let date: Date
+    let value: Double
 }
 
 struct LivePID: Identifiable {
@@ -433,6 +441,7 @@ final class OBDService: ObservableObject {
 
     @Published var liveRunning = false
     @Published var liveValues: [UInt8: Double] = [:]
+    @Published var liveSamples: [LiveSample] = []
 
     private var transport: OBDTransport?
     private var isCAN = true
@@ -794,7 +803,11 @@ final class OBDService: ObservableObject {
     private func queryPID(_ pid: LivePID) async throws {
         let raw = try await command(String(format: "01%02X", pid.pid), timeout: 3)
         if let p = payloads(from: raw).first(where: { $0.count >= 3 && $0[0] == 0x41 && $0[1] == pid.pid }) {
-            if let v = pid.decode(Array(p.dropFirst(2))) { liveValues[pid.pid] = v }
+            if let v = pid.decode(Array(p.dropFirst(2))) {
+                liveValues[pid.pid] = v
+                liveSamples.append(LiveSample(pid: pid.pid, date: Date(), value: v))
+                if liveSamples.count > 600 { liveSamples.removeFirst(liveSamples.count - 600) }
+            }
         } else {
             unsupported.insert(pid.pid)
         }
@@ -2082,6 +2095,7 @@ struct LiveTile: View {
 
 struct LiveDataView: View {
     @EnvironmentObject var obd: OBDService
+    @State private var selectedChartPID: UInt8 = 0x0C
 
     private let big: [UInt8] = [0x0C, 0x0D]
 
@@ -2131,6 +2145,8 @@ struct LiveDataView: View {
                                 LiveTile(pid: p, value: obd.liveValues[p.pid])
                             }
                         }
+
+                        liveChart
                     }
                     .padding(.horizontal, 18)
                     .padding(.bottom, 120)
@@ -2139,6 +2155,48 @@ struct LiveDataView: View {
             .toolbar(.hidden, for: .navigationBar)
             .onDisappear { obd.stopLive() }
         }
+    }
+
+    private var liveChart: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "График параметров", subtitle: "История показаний текущего сеанса")
+            Picker("Параметр", selection: $selectedChartPID) {
+                ForEach(LivePID.all) { pid in
+                    Text(pid.name).tag(pid.pid)
+                }
+            }
+            .pickerStyle(.menu)
+            .tint(Theme.accent)
+            let selected = LivePID.all.first(where: { $0.pid == selectedChartPID })
+            let points = obd.liveSamples.filter { $0.pid == selectedChartPID }
+            if let selected {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(obd.liveValues[selectedChartPID].map { String(format: "%.*f", selected.decimals, $0) } ?? "—")
+                        .font(.system(size: 30, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                    Text(selected.unit).font(.caption).foregroundStyle(Theme.text2)
+                    Spacer()
+                    Text("\(points.count) точек").font(.caption2).foregroundStyle(Theme.text2)
+                }
+                Chart(points) { point in
+                    LineMark(x: .value("Время", point.date), y: .value(selected.name, point.value))
+                        .foregroundStyle(Theme.accent)
+                        .interpolationMethod(.catmullRom)
+                        .lineStyle(StrokeStyle(lineWidth: 2.5))
+                    AreaMark(x: .value("Время", point.date), y: .value(selected.name, point.value))
+                        .foregroundStyle(LinearGradient(colors: [Theme.accent.opacity(0.25), Theme.accent.opacity(0.01)], startPoint: .top, endPoint: .bottom))
+                        .interpolationMethod(.catmullRom)
+                }
+                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
+                .chartYAxis { AxisMarks(position: .leading) }
+                .frame(height: 190)
+                .chartYScale(domain: .automatic(includesZero: false))
+                if points.isEmpty {
+                    Text("График начнёт строиться после запуска мониторинга и получения данных от адаптера.")
+                        .font(.caption).foregroundStyle(Theme.text2)
+                }
+            }
+        }
+        .card()
     }
 }
 
