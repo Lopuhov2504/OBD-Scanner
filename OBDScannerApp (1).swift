@@ -2680,11 +2680,13 @@ struct ECUProfileMatchView: View {
             guard !actualPart.isEmpty else { return "Сначала прочитайте номер ECU" }
             guard actualPart == requiredPart else { return "Номер ECU не совпадает" }
         }
-        if let required = profile.vehicleMake?.nilIfBlank, !make.localizedCaseInsensitiveContains(required) && !required.localizedCaseInsensitiveContains(make) {
-            return make.isEmpty ? "Не указана марка автомобиля" : "Марка автомобиля не совпадает"
+        if let required = profile.vehicleMake?.nilIfBlank {
+            guard !make.isEmpty else { return "Не указана марка автомобиля" }
+            guard make.localizedCaseInsensitiveContains(required) || required.localizedCaseInsensitiveContains(make) else { return "Марка автомобиля не совпадает" }
         }
-        if let required = profile.vehicleModel?.nilIfBlank, !model.localizedCaseInsensitiveContains(required) && !required.localizedCaseInsensitiveContains(model) {
-            return model.isEmpty ? "Не указана модель автомобиля" : "Модель автомобиля не совпадает"
+        if let required = profile.vehicleModel?.nilIfBlank {
+            guard !model.isEmpty else { return "Не указана модель автомобиля" }
+            guard model.localizedCaseInsensitiveContains(required) || required.localizedCaseInsensitiveContains(model) else { return "Модель автомобиля не совпадает" }
         }
         if let required = profile.yearFrom, let actual = Int(year), actual < required { return "Год выпуска вне диапазона профиля" }
         if let required = profile.yearTo, let actual = Int(year), actual > required { return "Год выпуска вне диапазона профиля" }
@@ -2707,19 +2709,19 @@ struct ECUProfileMatchView: View {
         VStack(alignment: .leading, spacing: 7) {
             Text("Проверка профилей для этого блока").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
             if candidates.isEmpty {
-                Text("В каталоге нет профилей с адресом \\(ecu.request) → \\(ecu.response).")
+                Text("В каталоге нет профилей с адресом \(ecu.request) → \(ecu.response).")
                     .font(.caption).foregroundStyle(Theme.text2)
             } else {
-                ForEach(Array(candidates.enumerated()), id: \\.offset) { entry in
+                ForEach(Array(candidates.enumerated()), id: \.offset) { entry in
                     VStack(alignment: .leading, spacing: 3) {
                         Text(entry.element.0.name).font(.caption.weight(.semibold)).foregroundStyle(.white)
                         Text(entry.element.1).font(.caption2)
                             .foregroundStyle(entry.element.1.contains("не совпадает") || entry.element.1.contains("вне диапазона") ? Theme.bad : Theme.warn)
-                        if let source = entry.element.0.evidenceSource?.nilIfBlank { Text("Источник: \\(source)").font(.caption2).foregroundStyle(Theme.text2) }
+                        if let source = entry.element.0.evidenceSource?.nilIfBlank { Text("Источник: \(source)").font(.caption2).foregroundStyle(Theme.text2) }
                     }
                 }
             }
-            Text(items.isEmpty ? "Идентификаторы этого блока ещё не прочитаны." : "Прочитано идентификаторов: \\(items.count)")
+            Text(items.isEmpty ? "Идентификаторы этого блока ещё не прочитаны." : "Прочитано идентификаторов: \(items.count)")
                 .font(.caption2).foregroundStyle(Theme.text2)
             Text("Сопоставление отсекает неподходящие профили, но не доказывает безопасность кодирования.")
                 .font(.caption2).foregroundStyle(Theme.warn)
@@ -2759,6 +2761,11 @@ struct ECUScanReportView: View {
                 Label("Профилей в каталоге", systemImage: "doc.text")
                 Spacer()
                 Text("\(kit.functions.count)").foregroundStyle(.white).bold()
+            }
+            HStack {
+                Label("Профили по адресу ECU", systemImage: "doc.text.magnifyingglass")
+                Spacer()
+                Text("\(profilesByAddress)").foregroundStyle(.white).bold()
             }
             HStack {
                 Label("Точные совпадения номера ECU", systemImage: "checkmark.seal")
