@@ -4027,7 +4027,8 @@ struct JeepProfessionalView: View {
                 }
                 .buttonStyle(.plain)
 
-                WK2ModuleMapView()\n                WK2VehicleCatalogView()
+                WK2ModuleMapView()
+                WK2VehicleCatalogView()
             }
         }
     }
