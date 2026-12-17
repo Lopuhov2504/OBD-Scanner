@@ -1527,8 +1527,10 @@ struct ConnectView: View {
                         dashboardPanel
                         diagnosticLaunch
                         quickActions
-                        kindPicker
-                        if kind == .ble { BLEListView(ble: obd.ble) } else { wifiCard }
+                        // Оба способа подключения доступны одновременно:
+                        // Bluetooth LE для BLE-адаптеров и Wi-Fi для сетевых ELM327.
+                        BLEListView(ble: obd.ble)
+                        wifiCard
                         if hasProblem { problemCard }
                         if obd.isConnected { infoCard }
                         hintCard
@@ -1712,19 +1714,19 @@ struct ConnectView: View {
 
     private var wifiCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "Wi-Fi адаптер", subtitle: "Сначала подключите iPhone к сети адаптера в настройках Wi-Fi")
+            SectionHeader(title: "Wi-Fi OBD-II", subtitle: "Подключите iPhone к Wi-Fi сети адаптера, затем укажите его IP и TCP-порт. Bluetooth и Wi-Fi доступны независимо.")
             TextField("Адрес", text: $host)
                 .keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
                 .padding(12).background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
                 .foregroundStyle(.white)
-            TextField("Порт", text: $port)
+            TextField("TCP-порт", text: $port)
                 .keyboardType(.numberPad)
                 .padding(12).background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
                 .foregroundStyle(.white)
             Button {
                 obd.connectWiFi(host: host, port: UInt16(port) ?? 35000)
             } label: {
-                Label("Подключиться", systemImage: "wifi")
+                Label("Подключить Wi-Fi адаптер", systemImage: "wifi")
             }
             .buttonStyle(GlowButtonStyle())
             .opacity(obd.isConnecting ? 0.5 : 1)
