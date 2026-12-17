@@ -3167,6 +3167,7 @@ final class ServiceKit: ObservableObject {
     }
 
     // Jeep WK2: сохраняем только обнаруженные адреса и реально считанные идентификаторы.
+    @MainActor
     func saveWK2ModuleInventory(obd: OBDService) -> String {
         guard !foundECUs.isEmpty else { return "Сначала выполните поиск ECU 7E0–7E7." }
         let now = Date()
