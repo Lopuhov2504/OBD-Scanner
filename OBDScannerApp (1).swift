@@ -4810,8 +4810,7 @@ struct WK2SRTPreparationView: View {
             .padding(10)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
 
-            VStack(alignment: .leading, spacing: 9) {
-                VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text("АВТОМАТИЧЕСКАЯ ДИАГНОСТИКА")
                     .font(.caption.weight(.bold)).foregroundStyle(Theme.accent)
                 Text("Приложение самостоятельно проверит доступные стандартные ECU, запросит поддерживаемые идентификаторы и сохранит фактические ответы в инвентаризации. Это первый автоматический этап; он не сканирует RADIO/Uconnect по закрытым сетям или за SGW.")
