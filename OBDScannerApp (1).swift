@@ -250,12 +250,24 @@ final class BLETransport: NSObject, ObservableObject, OBDTransport, CBCentralMan
 
     // Поиск
     func startScan() {
-        guard central.state == .poweredOn else { return }
+        guard central.state == .poweredOn else {
+            btMessage = central.state == .poweredOff
+                ? "Включите Bluetooth на iPhone"
+                : "Bluetooth ещё не готов. Подождите и повторите поиск."
+            return
+        }
         devices = []
         found = [:]
-        central.scanForPeripherals(withServices: nil, options: nil)
+        btMessage = "Ищем BLE-адаптеры. Для vLinker MS нужен режим BLE+BT."
+        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
         isScanning = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.stopScan() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+            guard let self, self.isScanning else { return }
+            self.stopScan()
+            self.btMessage = self.devices.isEmpty
+                ? "BLE-устройства не найдены. Проверьте режим BLE+BT и повторите поиск."
+                : "Найдено устройств: \(self.devices.count). Выберите vLinker MS."
+        }
     }
 
     func stopScan() {
@@ -318,8 +330,13 @@ final class BLETransport: NSObject, ObservableObject, OBDTransport, CBCentralMan
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        let name = peripheral.name ?? (advertisementData[CBAdvertisementDataLocalNameKey] as? String)
-        guard let name, !name.isEmpty else { return }
+        let advertisedName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
+        let resolvedName = peripheral.name ?? advertisedName
+        // Некоторые BLE-адаптеры не передают имя в advertisement.
+        // Показываем и такие устройства, чтобы пользователь мог проверить подключение.
+        let name = (resolvedName?.isEmpty == false)
+            ? resolvedName!
+            : "BLE устройство · \(peripheral.identifier.uuidString.prefix(4))"
         found[peripheral.identifier] = peripheral
         let dev = BLEDevice(id: peripheral.identifier, name: name, rssi: RSSI.intValue)
         if let i = devices.firstIndex(where: { $0.id == dev.id }) { devices[i] = dev } else { devices.append(dev) }
@@ -1774,7 +1791,7 @@ struct BLEListView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "Bluetooth LE адаптеры", subtitle: ble.btMessage)
+            SectionHeader(title: "Bluetooth LE / vLinker MS", subtitle: ble.btMessage)
             Button {
                 ble.startScan()
             } label: {
