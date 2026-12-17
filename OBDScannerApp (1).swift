@@ -4585,42 +4585,83 @@ struct VehicleIdentityCard: View {
     @AppStorage("vehicle.year") private var year = ""
     @AppStorage("vehicle.engine") private var engine = ""
     @AppStorage("vehicle.trim") private var trim = ""
+    @State private var vinDecodeStatus = "Ожидание VIN от автомобиля"
+    @State private var decodedVIN = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "Автомобиль", subtitle: "Данные для точного подбора профилей кодирования")
-            Button {
-                make = "Jeep"
-                model = "Grand Cherokee WK2"
-                year = "2014"
-                engine = "3.6 Pentastar V6"
-                trim = "Overland"
-            } label: {
-                Label("Выбрать Jeep Grand Cherokee WK2 3.6 Overland", systemImage: "car.side.fill")
-            }
-            .buttonStyle(GhostButtonStyle(color: Theme.accent))
+            SectionHeader(title: "Автомобиль", subtitle: "Автоматическая идентификация и подбор совместимых профилей")
             HStack {
                 Image(systemName: "barcode.viewfinder").foregroundStyle(Theme.accent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("VIN с автомобиля").font(.caption).foregroundStyle(Theme.text2)
-                    Text(obd.vin.isEmpty ? "Не считан — проверьте поддержку Mode 09 PID 02" : obd.vin)
+                    Text(obd.vin.isEmpty ? "Не считан — подключите адаптер и выполните чтение VIN" : obd.vin)
                         .font(.system(.subheadline, design: .monospaced).weight(.semibold))
                         .foregroundStyle(obd.vin.isEmpty ? Theme.warn : .white)
                         .textSelection(.enabled)
                 }
                 Spacer()
+                if !obd.vin.isEmpty {
+                    Image(systemName: decodedVIN == obd.vin ? "checkmark.seal.fill" : "arrow.triangle.2.circlepath")
+                        .foregroundStyle(decodedVIN == obd.vin ? Theme.ok : Theme.accent)
+                }
             }
-            TextField("Марка", text: $make).fieldStyle()
-            TextField("Модель / поколение", text: $model).fieldStyle()
+            Text(vinDecodeStatus).font(.caption).foregroundStyle(Theme.text2)
+            HStack(spacing: 10) {
+                TextField("Марка", text: $make).fieldStyle()
+                TextField("Модель / поколение", text: $model).fieldStyle()
+            }
             HStack(spacing: 10) {
                 TextField("Год выпуска", text: $year).keyboardType(.numberPad).fieldStyle()
                 TextField("Двигатель / объём", text: $engine).fieldStyle()
             }
-            TextField("Комплектация (например, Overland)", text: $trim).fieldStyle()
-            Text("VIN считывается автоматически при подключении, если автомобиль и адаптер поддерживают стандартный запрос. Год и комплектацию подтвердите по документам или VIN: один VIN не гарантирует точное определение установленного оборудования.")
+            TextField("Комплектация (если известна)", text: $trim).fieldStyle()
+            Text("После считывания VIN приложение определяет базовые сведения о машине и выбирает только подходящие справочные профили. VIN не раскрывает полный список установленного оборудования и не доказывает, что конкретная функция доступна для записи.")
                 .font(.caption).foregroundStyle(Theme.text2)
         }
         .card()
+        .task(id: obd.vin) { await decodeConnectedVehicleVIN() }
+    }
+
+    @MainActor private func decodeConnectedVehicleVIN() async {
+        let cleanVIN = obd.vin.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard cleanVIN.count == 17 else {
+            decodedVIN = ""
+            vinDecodeStatus = cleanVIN.isEmpty ? "Ожидание VIN от автомобиля" : "VIN должен содержать 17 символов"
+            return
+        }
+        guard decodedVIN != cleanVIN else { return }
+        vinDecodeStatus = "Определяем марку, модель, год и двигатель по VIN…"
+        do {
+            var components = URLComponents(string: "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/\\(cleanVIN)")
+            components?.queryItems = [URLQueryItem(name: "format", value: "json")]
+            guard let url = components?.url else { throw URLError(.badURL) }
+            let (data, response) = try await URLSession.shared.data(from: url)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rows = root["Results"] as? [[String: Any]],
+                  let row = rows.first else { throw URLError(.cannotParseResponse) }
+            let decodedMake = (row["Make"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            let decodedModel = (row["Model"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            let decodedYear = (row["ModelYear"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            let displacement = (row["DisplacementL"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            let engineModel = (row["EngineModel"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            guard !decodedMake.isEmpty || !decodedModel.isEmpty else {
+                vinDecodeStatus = "VIN получен, но декодер не вернул марку и модель"
+                return
+            }
+            guard obd.vin.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == cleanVIN else { return }
+            make = decodedMake
+            model = decodedModel
+            year = decodedYear
+            let engineParts = [engineModel, displacement.isEmpty ? "" : "\\(displacement) L"].filter { !$0.isEmpty }
+            if !engineParts.isEmpty { engine = engineParts.joined(separator: " · ") }
+            trim = (row["Trim"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            decodedVIN = cleanVIN
+            vinDecodeStatus = "Автомобиль определён по VIN. Проверяемые профили будут отфильтрованы по марке и модели."
+        } catch {
+            vinDecodeStatus = "Не удалось расшифровать VIN. Проверьте интернет; данные можно указать вручную."
+        }
     }
 }
 
