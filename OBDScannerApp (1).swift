@@ -4709,6 +4709,30 @@ struct WK2SRTPreparationView: View {
         """
     }
 
+    private var automaticAssessmentReport: String {
+        let identifiedModules = kit.wk2ModuleInventory.filter {
+            !$0.partNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+            !$0.softwareNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let vinStatus = obd.vin.count == 17 ? obd.vin : "VIN не считан"
+        return """
+        OBD Scanner — автоматический отчёт готовности SRT Performance Pages
+        Дата: \(Date().formatted(date: .long, time: .short))
+        Автомобиль: Jeep Grand Cherokee WK2
+        VIN: \(vinStatus)
+        OBD-соединение сейчас: \(obd.isConnected ? "подключено" : "не подключено")
+        Последний поиск ECU: \(kit.lastECUScanAt?.formatted(date: .long, time: .short) ?? "не выполнялся")
+        Обнаружено стандартных ECU: \(kit.wk2ModuleInventory.count)
+        ECU с идентификаторами: \(identifiedModules.count)
+        RADIO/Uconnect: \(hasRadioIdentity ? "данные введены вручную/из выбранного источника; чтение не подтверждено" : "Part Number и версия ПО не указаны")
+        MS-CAN подтверждён пользователем: \(msCanConfirmed ? "да" : "нет")
+        SGW доступ отмечен пользователем: \(gatewayAccess ? "да, независимо не проверен" : "нет/неизвестно")
+        Резервная копия отмечена пользователем: \(backupSaved ? "да, содержимое не проверено приложением" : "нет")
+        
+        ВАЖНО: стандартный поиск 7E0–7E7 не сканирует все сети WK2 и не подтверждает обнаружение BCM или RADIO. Совместимость SRT не подтверждена. Команды записи не выполнялись.
+        """
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: "SRT Performance Pages · Uconnect", subtitle: "Паспорт головного устройства и проверка готовности")
@@ -4754,6 +4778,37 @@ struct WK2SRTPreparationView: View {
                     .background(Theme.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 12))
             }
             .tint(Theme.accent)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("АВТОМАТИЧЕСКАЯ ОЦЕНКА ГОТОВНОСТИ")
+                    .font(.caption.weight(.bold)).foregroundStyle(Theme.accent)
+                Label(obd.isConnected ? "OBD-адаптер подключён" : "OBD-адаптер не подключён",
+                      systemImage: obd.isConnected ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    .font(.caption).foregroundStyle(obd.isConnected ? Theme.ok : Theme.warn)
+                Label(obd.vin.count == 17 ? "VIN считан" : "VIN не подтверждён",
+                      systemImage: obd.vin.count == 17 ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    .font(.caption).foregroundStyle(obd.vin.count == 17 ? Theme.ok : Theme.warn)
+                Label(kit.wk2ModuleInventory.isEmpty ? "Инвентаризация ECU отсутствует" : "ECU в инвентаризации: \(kit.wk2ModuleInventory.count)",
+                      systemImage: kit.wk2ModuleInventory.isEmpty ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                    .font(.caption).foregroundStyle(kit.wk2ModuleInventory.isEmpty ? Theme.warn : Theme.ok)
+                Label(hasRadioIdentity ? "Данные RADIO внесены, но не подтверждены чтением" : "Не хватает Part Number и версии ПО RADIO",
+                      systemImage: hasRadioIdentity ? "info.circle.fill" : "exclamationmark.circle.fill")
+                    .font(.caption).foregroundStyle(Theme.warn)
+                Label(backupSaved ? "Резервная копия отмечена пользователем" : "Нет подтверждённой резервной копии",
+                      systemImage: backupSaved ? "info.circle.fill" : "exclamationmark.circle.fill")
+                    .font(.caption).foregroundStyle(Theme.warn)
+                Text("Оценка не выдаёт разрешение на запись: BCM/RADIO не идентифицированы автоматически, а совместимость адаптации пока не подтверждена.")
+                    .font(.caption2).foregroundStyle(Theme.warn)
+                ShareLink(item: automaticAssessmentReport) {
+                    Label("Экспортировать автоматический отчёт", systemImage: "doc.text")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity).padding(10)
+                        .background(Theme.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+                }
+                .tint(Theme.accent)
+            }
+            .padding(10)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
 
             VStack(alignment: .leading, spacing: 9) {
                 VStack(alignment: .leading, spacing: 8) {
