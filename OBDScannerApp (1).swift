@@ -1400,30 +1400,71 @@ struct VehicleShowcase: View {
     }
 
     @MainActor private func loadRepresentativeImage() async {
-        let searchTerm = [year, make, model, "car"].filter { !$0.isEmpty }.joined(separator: " ")
-        guard var c = URLComponents(string: "https://commons.wikimedia.org/w/api.php") else { return }
-        c.queryItems = [
-            URLQueryItem(name: "action", value: "query"), URLQueryItem(name: "generator", value: "search"),
-            URLQueryItem(name: "gsrsearch", value: searchTerm), URLQueryItem(name: "gsrnamespace", value: "6"),
-            URLQueryItem(name: "gsrlimit", value: "10"), URLQueryItem(name: "prop", value: "imageinfo"),
-            URLQueryItem(name: "iiprop", value: "url"), URLQueryItem(name: "iiurlwidth", value: "1000"),
+        // Ищем изображение именно по определённым VIN марке, модели и году.
+        // Commons предоставляет публичные изображения; это репрезентативное фото,
+        // а не подтверждение фактической комплектации или цвета конкретного авто.
+        let searchTerm = [year, make, model, "automobile"].filter { !$0.isEmpty }.joined(separator: " ")
+        guard var components = URLComponents(string: "https://commons.wikimedia.org/w/api.php") else {
+            lookupMessage = "Автомобиль определён; поиск фото недоступен"
+            return
+        }
+        components.queryItems = [
+            URLQueryItem(name: "action", value: "query"),
+            URLQueryItem(name: "generator", value: "search"),
+            URLQueryItem(name: "gsrsearch", value: searchTerm),
+            URLQueryItem(name: "gsrnamespace", value: "6"),
+            URLQueryItem(name: "gsrlimit", value: "20"),
+            URLQueryItem(name: "prop", value: "imageinfo"),
+            URLQueryItem(name: "iiprop", value: "url"),
+            URLQueryItem(name: "iiurlwidth", value: "1200"),
             URLQueryItem(name: "format", value: "json")
         ]
-        guard let url = c.url else { return }
+        guard let url = components.url else { return }
         do {
-            let (data, _) = try await URLSession.shared.data(from: url)
-            guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 15
+            request.setValue("OBDScanner-iOS/1.0", forHTTPHeaderField: "Api-User-Agent")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let query = root["query"] as? [String: Any],
-                  let pages = query["pages"] as? [String: [String: Any]] else { return }
-            for page in pages.values.sorted(by: { ($0["title"] as? String ?? "") < ($1["title"] as? String ?? "") }) {
-                if let info = (page["imageinfo"] as? [[String: Any]])?.first,
-                   let raw = info["thumburl"] as? String, let url = URL(string: raw) {
-                    imageURL = url
-                    return
-                }
+                  let pages = query["pages"] as? [String: [String: Any]] else {
+                lookupMessage = "Модель определена; фотографии не найдены"
+                return
             }
-            lookupMessage = "Модель определена; фотография не найдена"
-        } catch { lookupMessage = "Модель определена; фотография временно недоступна" }
+
+            let makeKey = make.lowercased()
+            let modelKey = model.lowercased()
+            let yearKey = year
+            let ranked = pages.values.compactMap { page -> (Int, URL)? in
+                guard let title = page["title"] as? String,
+                      let info = (page["imageinfo"] as? [[String: Any]])?.first,
+                      let raw = (info["thumburl"] as? String) ?? (info["url"] as? String),
+                      let image = URL(string: raw), image.scheme == "https" else { return nil }
+
+                let normalizedTitle = title
+                    .replacingOccurrences(of: "_", with: " ")
+                    .lowercased()
+                var score = 0
+                if !makeKey.isEmpty && normalizedTitle.contains(makeKey) { score += 5 }
+                if !modelKey.isEmpty && normalizedTitle.contains(modelKey) { score += 8 }
+                if !yearKey.isEmpty && normalizedTitle.contains(yearKey) { score += 3 }
+                if normalizedTitle.contains("logo") || normalizedTitle.contains("emblem")
+                    || normalizedTitle.contains("interior") || normalizedTitle.contains("engine") {
+                    score -= 10
+                }
+                return (score, image)
+            }.sorted { $0.0 > $1.0 }
+
+            guard let best = ranked.first, best.0 > 0 else {
+                lookupMessage = "Модель определена; подходящее фото не найдено"
+                return
+            }
+            imageURL = best.1
+            lookupMessage = "Найдено похожее изображение по VIN"
+        } catch {
+            lookupMessage = "Модель определена; фото временно недоступно"
+        }
     }
 }
 
