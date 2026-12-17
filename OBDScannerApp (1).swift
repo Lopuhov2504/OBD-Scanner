@@ -1449,8 +1449,9 @@ struct ConnectView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         hero
-                        dashboardPanel
                         if obd.isConnected && obd.vin.count == 17 { VehicleShowcase(vin: obd.vin) }
+                        dashboardPanel
+                        diagnosticLaunch
                         quickActions
                         kindPicker
                         if kind == .ble { BLEListView(ble: obd.ble) } else { wifiCard }
@@ -1472,7 +1473,7 @@ struct ConnectView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("МОЙ ГАРАЖ")
-                        .font(.system(size: 31, weight: .black, design: .italic))
+                        .font(.system(size: 31, weight: .black).italic())
                         .tracking(-0.7)
                         .foregroundStyle(.white)
                     Text(obd.isConnected ? "Автомобиль подключён" : "Автомобиль не подключён")
@@ -1555,7 +1556,7 @@ struct ConnectView: View {
                 .font(.system(size: 9, weight: .bold)).tracking(0.35)
                 .foregroundStyle(Theme.text2).lineLimit(1).minimumScaleFactor(0.7)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(value).font(.system(size: 27, weight: .black, design: .italic))
+                Text(value).font(.system(size: 27, weight: .black).italic())
                     .foregroundStyle(.white).contentTransition(.numericText())
                     .minimumScaleFactor(0.6).lineLimit(1)
                 Text(unit).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text2)
@@ -1573,7 +1574,7 @@ struct ConnectView: View {
             withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { selectedTab = .errors }
         } label: {
             Text("ЗАПУСТИТЬ ДИАГНОСТИКУ")
-                .font(.system(size: 18, weight: .black, design: .italic))
+                .font(.system(size: 18, weight: .black).italic())
                 .tracking(0.3)
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
