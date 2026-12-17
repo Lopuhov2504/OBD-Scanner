@@ -4648,10 +4648,36 @@ struct WK2SRTPreparationView: View {
     @AppStorage("wk2.uconnect.radio.model") private var radioModel = ""
     @AppStorage("wk2.uconnect.adapter") private var adapter = ""
     @AppStorage("wk2.uconnect.sgwAccess") private var gatewayAccess = false
+    @AppStorage("wk2.uconnect.source") private var identitySource = "Dealer Mode"
+    @AppStorage("wk2.uconnect.msCanConfirmed") private var msCanConfirmed = false
+    @AppStorage("wk2.uconnect.backupSaved") private var backupSaved = false
+    @AppStorage("wk2.uconnect.vehicleYear") private var vehicleYear = ""
+    @AppStorage("wk2.uconnect.market") private var vehicleMarket = ""
 
     private var hasRadioIdentity: Bool {
         !radioPartNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !radioSoftware.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var identificationReport: String {
+        """
+        OBD Scanner — Uconnect identification report
+        Created: \(Date().formatted(date: .long, time: .short))
+        Vehicle: Jeep Grand Cherokee WK2
+        Model year: \(vehicleYear.isEmpty ? "Not provided" : vehicleYear)
+        Market: \(vehicleMarket.isEmpty ? "Not provided" : vehicleMarket)
+        Radio model: \(radioModel.isEmpty ? "Not provided" : radioModel)
+        Radio Part Number: \(radioPartNumber.isEmpty ? "Not provided" : radioPartNumber)
+        Software/Application Version: \(radioSoftware.isEmpty ? "Not provided" : radioSoftware)
+        Identification source: \(identitySource)
+        Adapter/interface: \(adapter.isEmpty ? "Not provided" : adapter)
+        MS-CAN support confirmed by user: \(msCanConfirmed ? "Yes" : "No")
+        SGW access marked by user: \(gatewayAccess ? "Yes (not independently verified)" : "No / unknown")
+        Original configuration backup saved: \(backupSaved ? "User marked yes" : "No")
+        
+        IMPORTANT: Values are user-entered and not verified by an ECU read.
+        This report does not prove compatibility or SGW access. No coding or write operation was performed.
+        """
     }
 
     var body: some View {
@@ -4660,6 +4686,8 @@ struct WK2SRTPreparationView: View {
             Text("Сначала идентифицируем именно RADIO/Uconnect. Текущий поиск ECU приложения проверяет адреса 7E0–7E7 и не является поиском мультимедийного блока. Поэтому приложение не будет выдавать двигатель или другой ECU за радио.")
                 .font(.caption).foregroundStyle(Theme.text2)
 
+            TextField("Год выпуска WK2", text: $vehicleYear).keyboardType(.numberPad).fieldStyle()
+            TextField("Рынок / регион автомобиля", text: $vehicleMarket).fieldStyle()
             TextField("Модель радио (например, Uconnect 8.4)", text: $radioModel)
                 .textInputAutocapitalization(.characters).fieldStyle()
             TextField("Part Number радио", text: $radioPartNumber)
@@ -4669,29 +4697,50 @@ struct WK2SRTPreparationView: View {
             TextField("Адаптер / интерфейс (точная модель)", text: $adapter)
                 .textInputAutocapitalization(.words).fieldStyle()
 
-            Toggle("Доступ к защищённой сети / SGW подтверждён", isOn: $gatewayAccess)
-                .tint(Theme.accent)
+            Picker("Источник идентификации", selection: $identitySource) {
+                Text("Dealer Mode").tag("Dealer Mode")
+                Text("JScan").tag("JScan")
+                Text("Отчёт сканера").tag("Отчёт сканера")
+                Text("Введено вручную").tag("Введено вручную")
+            }
+            .pickerStyle(.menu)
+            .tint(Theme.accent)
+
+            Toggle("MS-CAN поддержка адаптера подтверждена", isOn: $msCanConfirmed).tint(Theme.accent)
+            Toggle("Доступ к защищённой сети / SGW подтверждён", isOn: $gatewayAccess).tint(Theme.accent)
+            Toggle("Резервная копия исходной конфигурации сохранена", isOn: $backupSaved).tint(Theme.accent)
+
             HStack(spacing: 8) {
                 Image(systemName: hasRadioIdentity ? "checkmark.seal.fill" : "exclamationmark.circle.fill")
                     .foregroundStyle(hasRadioIdentity ? Theme.ok : Theme.warn)
-                Text(hasRadioIdentity ? "Идентификаторы радио внесены вручную — ожидают независимой проверки." : "Для проверки совместимости нужны Part Number и версия ПО радио.")
+                Text(hasRadioIdentity ? "Данные радио заполнены; источник: \(identitySource). Они ещё не подтверждены чтением ECU." : "Для проверки совместимости нужны Part Number и версия ПО радио.")
                     .font(.caption.weight(.medium)).foregroundStyle(Theme.text2)
             }
-            Text("Статус: подготовка данных, не активация. Переключатель SGW — только отметка пользователя, он не проверяет физический обход шлюза. Запись отключена: для этой версии Uconnect ещё не подтверждены адресация, параметр Performance Pages, формат данных и процедура проверки результата.")
+
+            ShareLink(item: identificationReport) {
+                Label("Экспортировать отчёт идентификации", systemImage: "square.and.arrow.up")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(12)
+                    .background(Theme.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 12))
+            }
+            .tint(Theme.accent)
+
+            Text("Статус: подготовка данных, не активация. Все отметки — заявления пользователя, а не результаты автоматической проверки. Запись отключена: для этой версии Uconnect ещё не подтверждены адресация, параметр Performance Pages, формат данных и процедура проверки результата.")
                 .font(.caption2).foregroundStyle(Theme.warn)
-            Text("Важно: в документации JScan для WK/WK2 указано использовать адаптацию Performance Pages, а не SRT Mode Adaptation. Последняя относится к автомобилям с аппаратной комплектацией SRT. После подтверждённой адаптации радио иногда обновляет меню с задержкой до 24 часов или требует штатного перезапуска.")
+            Text("Важно: для WK/WK2 документация JScan указывает использовать адаптацию Performance Pages, а не SRT Mode Adaptation. После подтверждённой адаптации радио иногда обновляет меню с задержкой или требует штатного перезапуска.")
                 .font(.caption2).foregroundStyle(Theme.text2)
 
             VStack(alignment: .leading, spacing: 5) {
                 Text("Где посмотреть данные радио")
                     .font(.caption.weight(.bold)).foregroundStyle(.white)
-                Text("На некоторых Uconnect 8.4: откройте Dealer Mode штатной комбинацией кнопок, затем Radio Part Information. Запишите Hardware Part Number и Application Version. Комбинация входа в Dealer Mode зависит от поколения радио; не используйте её вслепую на другом устройстве.")
+                Text("На некоторых Uconnect 8.4: откройте Dealer Mode штатной комбинацией кнопок, затем Radio Part Information. Запишите Hardware Part Number и Application Version. Комбинация входа зависит от поколения радио.")
                     .font(.caption2).foregroundStyle(Theme.text2)
-                Text("Для WK2 2014+ документация JScan указывает необходимость адаптера с поддержкой MS-CAN для полной совместимости. На автомобилях с SGW также требуется корректный совместимый обход/доступ к шлюзу. Простая отметка выше не проверяет наличие такого доступа.")
+                Text("Для WK2 2014+ требуется учитывать поддержку MS-CAN. На автомобилях с SGW нужен совместимый доступ/обход шлюза. Экспортируемый отчёт фиксирует введённые данные, но не подтверждает их достоверность.")
                     .font(.caption2).foregroundStyle(Theme.warn)
             }
             .padding(10)
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
         }
         .padding(12)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
