@@ -4896,9 +4896,9 @@ struct CodingView: View {
                 Button { Task { await kit.readFunction(f, obd: obd) } } label: { Text("Прочитать") }
                     .buttonStyle(GhostButtonStyle()).dim(blocked)
                 Button { pending = .write(f, true) } label: { Text("Вкл") }
-                    .buttonStyle(GhostButtonStyle(color: Theme.ok)).dim(blocked)
+                    .buttonStyle(GhostButtonStyle(color: Theme.ok)).dim(blocked || kit.functionMatchNotes[f.id]?.hasPrefix("Подтверждено") != true)
                 Button { pending = .write(f, false) } label: { Text("Выкл") }
-                    .buttonStyle(GhostButtonStyle(color: Theme.warn)).dim(blocked)
+                    .buttonStyle(GhostButtonStyle(color: Theme.warn)).dim(blocked || kit.functionMatchNotes[f.id]?.hasPrefix("Подтверждено") != true)
             }
         }
         .card()
