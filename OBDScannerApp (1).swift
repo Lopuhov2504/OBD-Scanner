@@ -4691,7 +4691,7 @@ struct WK2SRTPreparationView: View {
     private var identificationReport: String {
         """
         OBD Scanner — Uconnect identification report
-        Created: \(Date().formatted(date: .long, time: .short))
+        Created: \(Date().formatted(date: .long, time: .shortened))
         Vehicle: Jeep Grand Cherokee WK2
         Model year: \(vehicleYear.isEmpty ? "Not provided" : vehicleYear)
         Market: \(vehicleMarket.isEmpty ? "Not provided" : vehicleMarket)
@@ -4717,11 +4717,11 @@ struct WK2SRTPreparationView: View {
         let vinStatus = obd.vin.count == 17 ? obd.vin : "VIN не считан"
         return """
         OBD Scanner — автоматический отчёт готовности SRT Performance Pages
-        Дата: \(Date().formatted(date: .long, time: .short))
+        Дата: \(Date().formatted(date: .long, time: .shortened))
         Автомобиль: Jeep Grand Cherokee WK2
         VIN: \(vinStatus)
         OBD-соединение сейчас: \(obd.isConnected ? "подключено" : "не подключено")
-        Последний поиск ECU: \(kit.lastECUScanAt?.formatted(date: .long, time: .short) ?? "не выполнялся")
+        Последний поиск ECU: \(kit.lastECUScanAt?.formatted(date: .long, time: .shortened) ?? "не выполнялся")
         Обнаружено стандартных ECU: \(kit.wk2ModuleInventory.count)
         ECU с идентификаторами: \(identifiedModules.count)
         RADIO/Uconnect: \(hasRadioIdentity ? "данные введены вручную/из выбранного источника; чтение не подтверждено" : "Part Number и версия ПО не указаны")
