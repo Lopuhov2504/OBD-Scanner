@@ -2982,7 +2982,7 @@ final class ServiceKit: ObservableObject {
 
     func clearStatus() { error = nil; message = nil }
 
-    private func run(_ title: String, _ work: () async throws -> String?) async {
+    private func run(_ title: String, _ work: @MainActor () async throws -> String?) async {
         busyText = title
         error = nil
         message = nil
