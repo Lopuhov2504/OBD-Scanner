@@ -2946,6 +2946,7 @@ final class ServiceKit: ObservableObject {
     @Published var routines: [RoutineProfile] = [] { didSet { save(routines, "sk.routines") } }
     @Published var backups: [CodingBackup] = [] { didSet { save(backups, "sk.backups") } }
     @Published var functionStates: [String: Bool] = [:]
+    @Published var functionMatchNotes: [String: String] = [:]
 
     @Published var busyText: String?
     @Published var message: String?
@@ -3191,6 +3192,67 @@ final class ServiceKit: ObservableObject {
     func removeWK2ModuleRecord(request: String) {
         wk2ModuleInventory.removeAll { $0.request == request }
         save(wk2ModuleInventory, "sk.wk2.module.inventory")
+    }
+
+    // Read-only matching requires verified vehicle criteria and an exact ECU part number.
+    func scanCompatibleFunctions(obd: OBDService, make: String, model: String, year: String, engine: String) async {
+        await run("Сопоставление функций с автомобилем…") {
+            guard obd.vin.count == 17 else { throw OBDError.message("Сначала считайте корректный VIN автомобиля.") }
+            guard !self.foundECUs.isEmpty else { throw OBDError.message("Сначала выполните поиск ECU и прочитайте идентификаторы блоков.") }
+            let vehicleMake = make.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let vehicleModel = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !vehicleMake.isEmpty, !vehicleModel.isEmpty, let modelYear = Int(year) else {
+                throw OBDError.message("Не удалось определить марку, модель или год по VIN. Уточните данные автомобиля.")
+            }
+            var notes: [String: String] = [:]
+            var readCount = 0
+            for profile in self.functions {
+                guard profile.isVerified == true,
+                      !(profile.evidenceSource ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      let from = profile.yearFrom, let to = profile.yearTo, from <= modelYear, to >= modelYear,
+                      let requiredMake = profile.vehicleMake?.lowercased(), !requiredMake.isEmpty,
+                      vehicleMake.contains(requiredMake) || requiredMake.contains(vehicleMake),
+                      let requiredModel = profile.vehicleModel?.lowercased(), !requiredModel.isEmpty,
+                      vehicleModel.contains(requiredModel) || requiredModel.contains(vehicleModel),
+                      let requiredPart = profile.ecuPartNumber?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !requiredPart.isEmpty else {
+                    notes[profile.id] = "Нет подтверждённого профиля для этого автомобиля — заблокировано"
+                    continue
+                }
+                if let requiredEngine = profile.engineCode?.lowercased(), !requiredEngine.isEmpty,
+                   !engine.lowercased().contains(requiredEngine) {
+                    notes[profile.id] = "Код двигателя не совпадает — заблокировано"
+                    continue
+                }
+                guard let ecu = self.foundECUs.first(where: { $0.request.caseInsensitiveCompare(profile.requestID) == .orderedSame }),
+                      let identifiers = self.ecuInfoByAddress[ecu.request],
+                      let part = identifiers.first(where: { $0.title == "Номер детали (производитель)" })?.value,
+                      part.localizedCaseInsensitiveContains(requiredPart) else {
+                    notes[profile.id] = "Не подтверждён точный номер детали нужного ECU"
+                    continue
+                }
+                do {
+                    let (rid, response, did, mask) = try self.parse(profile.requestID, profile.responseID, profile.did, profile.mask)
+                    let bytes = try await obd.withECU(request: rid, response: response) { () async throws -> [UInt8] in
+                        _ = try? await obd.udsRequest([0x10, 0x03])
+                        return try await obd.readDID(did)
+                    }
+                    guard profile.byteIndex >= 0, profile.byteIndex < bytes.count else {
+                        notes[profile.id] = "Ответ ECU не соответствует длине профиля"
+                        continue
+                    }
+                    let bitSet = (bytes[profile.byteIndex] & mask) == mask
+                    let enabled = bitSet == profile.bitSetMeansOn
+                    self.functionStates[profile.id] = enabled
+                    notes[profile.id] = enabled ? "Подтверждено чтением: включено" : "Подтверждено чтением: выключено"
+                    readCount += 1
+                } catch {
+                    notes[profile.id] = "Не удалось прочитать состояние: \(error.localizedDescription)"
+                }
+            }
+            self.functionMatchNotes = notes
+            return "Фактически прочитано совместимых функций: \(readCount). Неподтверждённые профили оставлены заблокированными."
+        }
     }
 
     // Скрытые функции
@@ -4633,7 +4695,7 @@ struct VehicleIdentityCard: View {
         guard decodedVIN != cleanVIN else { return }
         vinDecodeStatus = "Определяем марку, модель, год и двигатель по VIN…"
         do {
-            var components = URLComponents(string: "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/\\(cleanVIN)")
+            var components = URLComponents(string: "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/\(cleanVIN)")
             components?.queryItems = [URLQueryItem(name: "format", value: "json")]
             guard let url = components?.url else { throw URLError(.badURL) }
             let (data, response) = try await URLSession.shared.data(from: url)
@@ -4654,7 +4716,7 @@ struct VehicleIdentityCard: View {
             make = decodedMake
             model = decodedModel
             year = decodedYear
-            let engineParts = [engineModel, displacement.isEmpty ? "" : "\\(displacement) L"].filter { !$0.isEmpty }
+            let engineParts = [engineModel, displacement.isEmpty ? "" : "\(displacement) L"].filter { !$0.isEmpty }
             if !engineParts.isEmpty { engine = engineParts.joined(separator: " · ") }
             trim = (row["Trim"] as? String ?? "").trimmingCharacters(in: .whitespaces)
             decodedVIN = cleanVIN
@@ -4734,6 +4796,19 @@ struct CodingView: View {
             WK2VehicleCatalogView()
             SectionHeader(title: "Каталог пользовательских профилей", subtitle: "Сопоставление импортированных профилей с данными автомобиля")
             CompatibilityCatalogView()
+            Button {
+                Task {
+                    await kit.scanCompatibleFunctions(obd: obd,
+                        make: UserDefaults.standard.string(forKey: "vehicle.make") ?? "",
+                        model: UserDefaults.standard.string(forKey: "vehicle.model") ?? "",
+                        year: UserDefaults.standard.string(forKey: "vehicle.year") ?? "",
+                        engine: UserDefaults.standard.string(forKey: "vehicle.engine") ?? "")
+                }
+            } label: {
+                Label("Сопоставить функции с автомобилем", systemImage: "checkmark.seal")
+            }
+            .buttonStyle(GlowButtonStyle()).dim(blocked || obd.vin.count != 17 || kit.foundECUs.isEmpty)
+
             SectionHeader(title: "Ваши функции")
             if kit.functions.isEmpty {
                 Text("Пока нет профилей. Добавьте вручную или импортируйте.")
@@ -4795,6 +4870,12 @@ struct CodingView: View {
             }
             Text("Блок \(f.requestID) · DID \(f.did) · байт \(f.byteIndex) · маска \(f.mask)")
                 .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.text2)
+            if let status = kit.functionMatchNotes[f.id] {
+                Text(status).font(.caption)
+                    .foregroundStyle(status.hasPrefix("Подтверждено") ? Theme.ok : Theme.warn)
+            } else {
+                Text("Состояние не проверено для текущего автомобиля").font(.caption).foregroundStyle(Theme.text2)
+            }
             HStack(spacing: 8) {
                 Button { Task { await kit.readFunction(f, obd: obd) } } label: { Text("Прочитать") }
                     .buttonStyle(GhostButtonStyle()).dim(blocked)
