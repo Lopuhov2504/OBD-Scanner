@@ -2856,7 +2856,6 @@ let profileTemplateJSON = """
 }
 """
 
-@MainActor
 struct WK2ModuleRecord: Identifiable, Codable {
     var id: String { request }
     let request: String
@@ -2933,7 +2932,7 @@ struct WK2ModuleMapView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8)
-                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 9))
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 9))
                     }
                 }
             }
