@@ -4862,7 +4862,8 @@ struct WK2SRTPreparationView: View {
             .padding(10)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
 
-            Text("План активации SRT · три этапа")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("План активации SRT · три этапа")
                     .font(.subheadline.weight(.bold)).foregroundStyle(.white)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("1. BCM — конфигурация автомобиля")
