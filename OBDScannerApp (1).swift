@@ -997,20 +997,20 @@ extension Color {
 }
 
 enum Theme {
-    // Premium motorsport palette: deep graphite, electric cyan and ultraviolet.
-    static let bg1 = Color(hex: 0x05070C)
-    static let bg2 = Color(hex: 0x101827)
-    static let accent = Color(hex: 0x00E5FF)
-    static let accent2 = Color(hex: 0x7657FF)
-    static let ok = Color(hex: 0x38E6A5)
+    // Graphite / red motorsport palette.
+    static let bg1 = Color(hex: 0x080808)
+    static let bg2 = Color(hex: 0x090909)
+    static let accent = Color(hex: 0xF20D0D)
+    static let accent2 = Color(hex: 0xB90000)
+    static let ok = Color(hex: 0x55D68B)
     static let warn = Color(hex: 0xFFB547)
-    static let bad = Color(hex: 0xFF526B)
-    static let card = Color(hex: 0x111B2B).opacity(0.88)
-    static let stroke = Color.white.opacity(0.13)
-    static let text2 = Color(hex: 0xA7B5C9)
+    static let bad = Color(hex: 0xFF3B30)
+    static let card = Color(hex: 0x111111).opacity(0.96)
+    static let stroke = Color.white.opacity(0.14)
+    static let text2 = Color(hex: 0xA7A7A7)
 
     static var gradient: LinearGradient {
-        LinearGradient(colors: [accent, accent2], startPoint: .leading, endPoint: .trailing)
+        LinearGradient(colors: [accent, accent2], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 }
 
@@ -1063,7 +1063,7 @@ struct GlowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline.weight(.bold))
-            .foregroundStyle(Color(hex: 0x041018))
+            .foregroundStyle(Color.white)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 17)
             .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
@@ -1217,22 +1217,22 @@ enum Haptics {
 }
 
 enum AppTab: String, CaseIterable, Identifiable {
-    case connect, errors, live, service, garage
+    case connect, live, errors, garage, service
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .connect: return "Связь"
-        case .errors: return "Ошибки"
-        case .live: return "Датчики"
+        case .connect: return "Гараж"
+        case .errors: return "Диагностика"
+        case .live: return "Гонка"
         case .service: return "Сервис"
-        case .garage: return "Гараж"
+        case .garage: return "Авто"
         }
     }
     var icon: String {
         switch self {
-        case .connect: return "antenna.radiowaves.left.and.right"
-        case .errors: return "exclamationmark.triangle"
-        case .live: return "gauge.with.dots.needle.67percent"
+        case .connect: return "car.side.fill"
+        case .errors: return "stethoscope"
+        case .live: return "speedometer"
         case .service: return "wrench.and.screwdriver"
         case .garage: return "car.2.fill"
         }
@@ -1468,104 +1468,120 @@ struct ConnectView: View {
     }
 
     private var hero: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("OBD SCANNER").font(.caption.weight(.bold)).tracking(2.2).foregroundStyle(Theme.accent)
-                    Text("Диагностика\nавтомобиля").font(.system(size: 31, weight: .bold, design: .rounded)).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
-                    Pill(text: obd.isConnected ? obd.status : (obd.isConnecting ? "Подключение…" : "Ожидание подключения"), color: statusColor,
-                         icon: obd.isConnected ? "checkmark.circle.fill" : (obd.isConnecting ? "arrow.triangle.2.circlepath" : "bolt.slash"))
+                    Text("МОЙ ГАРАЖ")
+                        .font(.system(size: 31, weight: .black, design: .italic))
+                        .tracking(-0.7)
+                        .foregroundStyle(.white)
+                    Text(obd.isConnected ? "Автомобиль подключён" : "Автомобиль не подключён")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.text2)
+                    HStack(spacing: 7) {
+                        Circle().fill(statusColor).frame(width: 7, height: 7)
+                        Text(obd.isConnected ? obd.connectedAdapterName : (obd.isConnecting ? "Подключение…" : "Ожидание OBD-II"))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(statusColor)
+                    }.padding(.top, 3)
                 }
                 Spacer(minLength: 0)
-                PulseHero(color: statusColor, icon: obd.isConnected ? "car.side.fill" : "wave.3.right").scaleEffect(0.78).frame(width: 128, height: 128)
+                Image(systemName: "car.side.fill")
+                    .font(.system(size: 64, weight: .light))
+                    .foregroundStyle(.white.opacity(0.88))
+                    .shadow(color: Theme.accent.opacity(0.65), radius: 18)
             }
-            Text("Профессиональный доступ к данным электронных систем").font(.subheadline).foregroundStyle(Theme.text2)
-        }
-        .padding(20)
-        .background {
-            ZStack(alignment: .topTrailing) {
-                LinearGradient(colors: [Color(hex: 0x172A3C), Color(hex: 0x090E19), Color(hex: 0x15102D)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                Circle().fill(Theme.accent.opacity(0.13)).frame(width: 190, height: 190).blur(radius: 45).offset(x: 55, y: -65)
-                Circle().stroke(Color.white.opacity(0.055), lineWidth: 1).frame(width: 210, height: 210).offset(x: 70, y: -90)
+            ZStack {
+                RoundedRectangle(cornerRadius: 18).fill(
+                    LinearGradient(colors: [Color(hex: 0x242424), Color(hex: 0x090909)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing))
+                Circle().fill(Theme.accent.opacity(0.18))
+                    .frame(width: 190, height: 190).blur(radius: 55).offset(x: 105, y: 10)
+                Image(systemName: "car.side.fill")
+                    .font(.system(size: 112, weight: .ultraLight))
+                    .foregroundStyle(LinearGradient(colors: [.white.opacity(0.95), .gray.opacity(0.55)],
+                                                     startPoint: .top, endPoint: .bottom))
+                    .shadow(color: .black.opacity(0.8), radius: 16, y: 12)
+                if obd.isConnected, obd.vin.count == 17 {
+                    Text("VIN  " + obd.vin)
+                        .font(.system(size: 9, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.62))
+                        .lineLimit(1)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(.black.opacity(0.45), in: Capsule())
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        .padding(12)
+                }
             }
+            .frame(height: 190)
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
         }
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 26).stroke(LinearGradient(colors: [Theme.accent.opacity(0.42), Color.white.opacity(0.06), Theme.accent2.opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
-        .shadow(color: Theme.accent2.opacity(0.16), radius: 24, y: 12)
         .padding(.top, 8)
     }
 
     private var dashboardPanel: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("СОСТОЯНИЕ АВТОМОБИЛЯ")
-                        .font(.caption.weight(.bold)).tracking(1.1).foregroundStyle(Theme.text2)
-                    Text(obd.isConnected ? "Система на связи" : "Ожидает подключения")
-                        .font(.title3.bold()).foregroundStyle(.white)
-                }
+                Text("ПОКАЗАТЕЛИ АВТОМОБИЛЯ")
+                    .font(.system(size: 11, weight: .heavy)).tracking(1.0)
+                    .foregroundStyle(Theme.text2)
                 Spacer()
-                ZStack {
-                    Circle().fill((obd.isConnected ? Theme.ok : Theme.text2).opacity(0.13))
-                        .frame(width: 42, height: 42)
-                    Image(systemName: obd.isConnected ? "checkmark.shield.fill" : "car.side")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(obd.isConnected ? Theme.ok : Theme.text2)
-                }
-            }
-
-            HStack(spacing: 10) {
-                dashboardMetric(title: "ОБОРОТЫ", value: obd.liveValues[0x0C].map { String(format: "%.0f", $0) } ?? "—", unit: "об/мин", icon: "gauge")
-                dashboardMetric(title: "СКОРОСТЬ", value: obd.liveValues[0x0D].map { String(format: "%.0f", $0) } ?? "—", unit: "км/ч", icon: "speedometer")
+                Text(obd.isConnected ? "LIVE" : "OFFLINE")
+                    .font(.system(size: 10, weight: .black)).tracking(1)
+                    .foregroundStyle(obd.isConnected ? Theme.ok : Theme.text2)
             }
             HStack(spacing: 10) {
-                dashboardMetric(title: "ТЕМПЕРАТУРА ОЖ", value: obd.liveValues[0x05].map { String(format: "%.0f", $0) } ?? "—", unit: "°C", icon: "thermometer.medium")
-                dashboardMetric(title: "НАПРЯЖЕНИЕ", value: obd.liveValues[0x42].map { String(format: "%.1f", $0) } ?? "—", unit: "В", icon: "bolt.fill")
+                dashboardMetric(title: "ТОПЛИВО", value: obd.liveValues[0x2F].map { String(format: "%.0f", $0) } ?? "—", unit: "%", icon: "fuelpump.fill")
+                dashboardMetric(title: "АККУМУЛЯТОР", value: obd.liveValues[0x42].map { String(format: "%.1f", $0) } ?? "—", unit: "В", icon: "bolt.fill")
             }
-
-            if obd.isConnected {
-                Button {
-                    if obd.liveRunning { obd.stopLive() } else { obd.startLive() }
-                } label: {
-                    Label(obd.liveRunning ? "Остановить мониторинг" : "Запустить мониторинг",
-                          systemImage: obd.liveRunning ? "pause.fill" : "waveform.path.ecg")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 13)
-                        .background(obd.liveRunning ? Theme.warn.opacity(0.14) : Theme.accent.opacity(0.14),
-                                    in: RoundedRectangle(cornerRadius: 14))
-                        .foregroundStyle(obd.liveRunning ? Theme.warn : Theme.accent)
-                }
-                .buttonStyle(.plain)
-            } else {
-                Text("Подключите OBD-II адаптер, чтобы увидеть показатели в реальном времени.")
-                    .font(.caption).foregroundStyle(Theme.text2)
+            HStack(spacing: 10) {
+                dashboardMetric(title: "ТЕМП. МАСЛА", value: obd.liveValues[0x5C].map { String(format: "%.0f", $0) } ?? "—", unit: "°C", icon: "drop.fill")
+                dashboardMetric(title: "ТЕМП. ОЖ", value: obd.liveValues[0x05].map { String(format: "%.0f", $0) } ?? "—", unit: "°C", icon: "thermometer.medium")
+            }
+            if !obd.isConnected {
+                Text("Значения появятся после подключения адаптера и запуска мониторинга. Неподдерживаемые датчики отображаются прочерком.")
+                    .font(.caption2).foregroundStyle(Theme.text2)
             }
         }
-        .padding(16)
-        .background(LinearGradient(colors: [Color(hex: 0x14233D), Color(hex: 0x0B1325)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 22))
-        .overlay(RoundedRectangle(cornerRadius: 22).stroke(Theme.accent.opacity(0.18), lineWidth: 1))
+        .padding(15)
+        .background(Color(hex: 0x101010), in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.13), lineWidth: 1))
     }
 
     private func dashboardMetric(title: String, value: String, unit: String, icon: String) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             Label(title, systemImage: icon)
-                .font(.system(size: 9, weight: .bold)).tracking(0.4)
-                .foregroundStyle(Theme.text2).lineLimit(1).minimumScaleFactor(0.75)
+                .font(.system(size: 9, weight: .bold)).tracking(0.35)
+                .foregroundStyle(Theme.text2).lineLimit(1).minimumScaleFactor(0.7)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(value).font(.system(size: 25, weight: .bold, design: .rounded))
+                Text(value).font(.system(size: 27, weight: .black, design: .italic))
                     .foregroundStyle(.white).contentTransition(.numericText())
-                    .minimumScaleFactor(0.65).lineLimit(1)
-                Text(unit).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.text2)
+                    .minimumScaleFactor(0.6).lineLimit(1)
+                Text(unit).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text2)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
         .padding(13)
-        .background(LinearGradient(colors: [Color(hex: 0x1B2A40).opacity(0.88), Color(hex: 0x0B1422).opacity(0.96)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.075), lineWidth: 1))
-        .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
+        .background(Color(hex: 0x141414), in: RoundedRectangle(cornerRadius: 15))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color.white.opacity(0.12), lineWidth: 1))
+    }
+
+    private var diagnosticLaunch: some View {
+        Button {
+            Haptics.tap()
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { selectedTab = .errors }
+        } label: {
+            Text("ЗАПУСТИТЬ ДИАГНОСТИКУ")
+                .font(.system(size: 18, weight: .black, design: .italic))
+                .tracking(0.3)
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 21)
+                .background(Theme.accent, in: RoundedRectangle(cornerRadius: 19))
+                .shadow(color: Theme.accent.opacity(0.32), radius: 20, y: 8)
+        }
+        .buttonStyle(.plain)
     }
 
     private var quickActions: some View {
