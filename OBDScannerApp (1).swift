@@ -3273,21 +3273,31 @@ final class ServiceKit: ObservableObject {
         }
     }
 
-    func setFunction(_ p: FunctionProfile, enable: Bool, obd: OBDService) async {
+    func setFunction(_ p: FunctionProfile, enable: Bool, obd: OBDService, vehicleMake: String, vehicleModel: String, vehicleYear: String, engine: String) async {
         await run("Запись настройки…") {
             let (rid, resp, did, mask) = try self.parse(p.requestID, p.responseID, p.did, p.mask)
+            let actualMake = vehicleMake.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let actualModel = vehicleModel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard p.isVerified == true,
                   !(p.evidenceSource ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  !(p.ecuPartNumber ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  (p.vehicleMake ?? "").lowercased() == "jeep",
-                  (p.vehicleModel ?? "").lowercased().contains("grand cherokee"),
-                  (p.yearFrom ?? 0) <= 2014, (p.yearTo ?? 9999) >= 2014,
-                  (p.engineCode ?? "").lowercased().contains("pentastar") else {
-                throw OBDError.message("Запись заблокирована: профиль не подтверждён документацией именно для Jeep Grand Cherokee WK2 2014 3.6 Pentastar и конкретного номера блока. Сначала подтвердите совместимость профиля и ECU.")
+                  let requiredMake = p.vehicleMake?.lowercased(), !requiredMake.isEmpty,
+                  actualMake.contains(requiredMake) || requiredMake.contains(actualMake),
+                  let requiredModel = p.vehicleModel?.lowercased(), !requiredModel.isEmpty,
+                  actualModel.contains(requiredModel) || requiredModel.contains(actualModel),
+                  let actualYear = Int(vehicleYear),
+                  let from = p.yearFrom, let to = p.yearTo, from <= actualYear, to >= actualYear,
+                  let requiredPart = p.ecuPartNumber?.trimmingCharacters(in: .whitespacesAndNewlines), !requiredPart.isEmpty,
+                  p.engineCode == nil || p.engineCode!.isEmpty || engine.localizedCaseInsensitiveContains(p.engineCode!) else {
+                throw OBDError.message("Запись заблокирована: профиль не подтверждён для фактической марки, модели, года, двигателя и ECU. Нужен проверенный профиль с источником документации и номером блока.")
             }
             try await self.checkVoltage(obd)
             return try await obd.withECU(request: rid, response: resp) { () async throws -> String in
                 _ = try await obd.udsRequest([0x10, 0x03])
+                let ecuPartBytes = try await obd.readDID(0xF187)
+                let actualPart = ServiceKit.text(ecuPartBytes)
+                guard !ecuPartBytes.isEmpty, actualPart.localizedCaseInsensitiveContains(requiredPart) else {
+                    throw OBDError.message("Запись заблокирована: номер детали ECU не совпадает с профилем. Получено: \(actualPart)")
+                }
                 let original = try await obd.readDID(did)
                 guard p.byteIndex >= 0, p.byteIndex < original.count else {
                     throw OBDError.message("В блоке данных \(original.count) байт, а в профиле указан байт №\(p.byteIndex). Профиль не подходит этому автомобилю.")
@@ -4844,7 +4854,13 @@ struct CodingView: View {
                 ConfirmSheet(title: "\(enable ? "Включить" : "Выключить"): \(p.name)",
                              details: "Будет изменено значение в блоке \(p.requestID) (DID \(p.did), байт \(p.byteIndex), маска \(p.mask)). Исходное значение сохранится в резервной копии.",
                              actionTitle: enable ? "Включить" : "Выключить") {
-                    Task { await kit.setFunction(p, enable: enable, obd: obd) }
+                    Task {
+                        await kit.setFunction(p, enable: enable, obd: obd,
+                            vehicleMake: UserDefaults.standard.string(forKey: "vehicle.make") ?? "",
+                            vehicleModel: UserDefaults.standard.string(forKey: "vehicle.model") ?? "",
+                            vehicleYear: UserDefaults.standard.string(forKey: "vehicle.year") ?? "",
+                            engine: UserDefaults.standard.string(forKey: "vehicle.engine") ?? "")
+                    }
                 }
             case .rollback(let b):
                 ConfirmSheet(title: "Вернуть исходное значение",
