@@ -4681,6 +4681,17 @@ struct WK2SRTPreparationView: View {
                 .font(.caption2).foregroundStyle(Theme.warn)
             Text("Важно: в документации JScan для WK/WK2 указано использовать адаптацию Performance Pages, а не SRT Mode Adaptation. Последняя относится к автомобилям с аппаратной комплектацией SRT. После подтверждённой адаптации радио иногда обновляет меню с задержкой до 24 часов или требует штатного перезапуска.")
                 .font(.caption2).foregroundStyle(Theme.text2)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Где посмотреть данные радио")
+                    .font(.caption.weight(.bold)).foregroundStyle(.white)
+                Text("На некоторых Uconnect 8.4: откройте Dealer Mode штатной комбинацией кнопок, затем Radio Part Information. Запишите Hardware Part Number и Application Version. Комбинация входа в Dealer Mode зависит от поколения радио; не используйте её вслепую на другом устройстве.")
+                    .font(.caption2).foregroundStyle(Theme.text2)
+                Text("Для WK2 2014+ документация JScan указывает необходимость адаптера с поддержкой MS-CAN для полной совместимости. На автомобилях с SGW также требуется корректный совместимый обход/доступ к шлюзу. Простая отметка выше не проверяет наличие такого доступа.")
+                    .font(.caption2).foregroundStyle(Theme.warn)
+            }
+            .padding(10)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
         }
         .padding(12)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
