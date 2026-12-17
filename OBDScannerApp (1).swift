@@ -2885,6 +2885,19 @@ struct WK2ModuleMapView: View {
             SectionHeader(title: "Карта модулей WK2", subtitle: "Фактические ответы отдельно от справочного списка")
             Text("Карта не назначает ECU роль по адресу. Идентификация отмечается только при наличии реально считанного номера детали или ПО. Совпадение с BCM, ABS и другими системами пока не подтверждено.")
                 .font(.caption).foregroundStyle(Theme.text2)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Последний поиск")
+                    Spacer()
+                    Text(kit.lastECUScanAt?.formatted(date: .abbreviated, time: .shortened) ?? "Не выполнялся")
+                        .foregroundStyle(Theme.text2)
+                }
+                .font(.caption)
+                Text("Область проверки: только стандартные адреса OBD/UDS 7E0–7E7. Отрицательный ответ означает «не обнаружен в этой проверке», а не «блок отсутствует». CAN-MS, кузовные сети, радио Uconnect и блоки за SGW здесь не подтверждаются.")
+                    .font(.caption2).foregroundStyle(Theme.warn)
+            }
+            .padding(9)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 9))
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("ОБНАРУЖЕННЫЕ ECU").font(.caption.weight(.bold)).foregroundStyle(Theme.accent)
@@ -2954,6 +2967,15 @@ final class ServiceKit: ObservableObject {
 
     @Published var calibItems: [InfoItem] = []
     @Published var foundECUs: [ECUAddress] = []
+    @Published var lastECUScanAt: Date? {
+        didSet {
+            if let date = lastECUScanAt {
+                UserDefaults.standard.set(date, forKey: "sk.ecu.lastScanAt")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "sk.ecu.lastScanAt")
+            }
+        }
+    }
     @Published var supportedCapabilities: [OBDPIDCapability] = []
     @Published var ecuInfo: [InfoItem] = []
     @Published var ecuInfoByAddress: [String: [InfoItem]] = [:]
@@ -2969,6 +2991,7 @@ final class ServiceKit: ObservableObject {
         routines = load("sk.routines") ?? []
         backups = load("sk.backups") ?? []
         wk2ModuleInventory = load("sk.wk2.module.inventory") ?? []
+        lastECUScanAt = UserDefaults.standard.object(forKey: "sk.ecu.lastScanAt") as? Date
     }
 
     private func save<T: Encodable>(_ value: T, _ key: String) {
@@ -3072,9 +3095,10 @@ final class ServiceKit: ObservableObject {
                 }
             }
             self.foundECUs = found
+            self.lastECUScanAt = Date()
             return found.isEmpty
-                ? "На адресах 7E0–7E7 блоки не ответили на UDS. Укажите адрес вручную."
-                : "Найдено блоков: \(found.count)"
+                ? "В этой проверке нет ответов на стандартных адресах 7E0–7E7. Это не означает, что автомобиль не имеет других ECU: блоки на других шинах/адресах, за шлюзом или с неподдерживаемой адресацией этим поиском не проверяются."
+                : "Ответили ECU: \(found.count). Проверены только стандартные диагностические пары 7E0–7E7 / 7E8–7EF; остальные сети и OEM-модули не сканировались."
         }
     }
 
