@@ -4600,7 +4600,7 @@ struct WK2VehicleCatalogView: View {
                     Pill(text: trim.isEmpty ? "Комплектация не указана" : trim, color: Theme.accent)
                     if !year.isEmpty { Pill(text: year, color: Theme.text2) }
                 }
-                Text("Профиль выбран: Jeep Grand Cherokee WK2 2014, 3.6 Pentastar, Overland. Показан справочный каталог WK2. Он не подтверждает наличие функций или возможность записи в BCM: сначала требуется идентифицировать установленный блок и проверить его конфигурацию.")
+                Text("Профиль совпадает по введённым данным: Jeep Grand Cherokee WK2 · двигатель: \(engine.isEmpty ? "не указан" : engine) · год: \(year.isEmpty ? "не указан" : year) · комплектация: \(trim.isEmpty ? "не указана" : trim). Это предварительное сопоставление, а не автоматическое подтверждение поколения, оборудования или совместимости блоков.")
                     .font(.caption).foregroundStyle(Theme.text2)
             } else {
                 Text("Каталог включится после выбора профиля Jeep Grand Cherokee WK2 с двигателем 3.6 Pentastar в карточке «Автомобиль».")
