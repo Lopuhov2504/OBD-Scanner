@@ -4610,6 +4610,9 @@ struct WK2VehicleCatalogView: View {
                 .font(.caption).foregroundStyle(Theme.text2)
             Text("Каталог разделён по системам BCM/RFH, дверным модулям, PCM, TCM, 4WD, ABS/ESP, EPS, HVAC и мультимедиа. Это карта направлений диагностики, а не утверждение, что каждый модуль установлен или доступен. До подтверждения адреса, номера детали и версии ПО все пункты остаются справочными; команды записи из каталога не отправляются.")
                 .font(.caption).foregroundStyle(Theme.text2)
+            if isWK2Profile {
+                WK2SRTPreparationView()
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
                     ForEach(categories, id: \.self) { category in
@@ -4633,6 +4636,55 @@ struct WK2VehicleCatalogView: View {
                 }.card()
             }
         }
+    }
+}
+
+
+ // MARK: - Подготовка к проверке SRT Performance Pages на Uconnect
+
+struct WK2SRTPreparationView: View {
+    @AppStorage("wk2.uconnect.radio.partNumber") private var radioPartNumber = ""
+    @AppStorage("wk2.uconnect.radio.software") private var radioSoftware = ""
+    @AppStorage("wk2.uconnect.radio.model") private var radioModel = ""
+    @AppStorage("wk2.uconnect.adapter") private var adapter = ""
+    @AppStorage("wk2.uconnect.sgwAccess") private var gatewayAccess = false
+
+    private var hasRadioIdentity: Bool {
+        !radioPartNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !radioSoftware.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "SRT Performance Pages · Uconnect", subtitle: "Паспорт головного устройства и проверка готовности")
+            Text("Сначала идентифицируем именно RADIO/Uconnect. Текущий поиск ECU приложения проверяет адреса 7E0–7E7 и не является поиском мультимедийного блока. Поэтому приложение не будет выдавать двигатель или другой ECU за радио.")
+                .font(.caption).foregroundStyle(Theme.text2)
+
+            TextField("Модель радио (например, Uconnect 8.4)", text: $radioModel)
+                .textInputAutocapitalization(.characters).fieldStyle()
+            TextField("Part Number радио", text: $radioPartNumber)
+                .textInputAutocapitalization(.characters).autocorrectionDisabled().fieldStyle()
+            TextField("Версия ПО / Software Version", text: $radioSoftware)
+                .textInputAutocapitalization(.characters).autocorrectionDisabled().fieldStyle()
+            TextField("Адаптер / интерфейс (точная модель)", text: $adapter)
+                .textInputAutocapitalization(.words).fieldStyle()
+
+            Toggle("Доступ к защищённой сети / SGW подтверждён", isOn: $gatewayAccess)
+                .tint(Theme.accent)
+            HStack(spacing: 8) {
+                Image(systemName: hasRadioIdentity ? "checkmark.seal.fill" : "exclamationmark.circle.fill")
+                    .foregroundStyle(hasRadioIdentity ? Theme.ok : Theme.warn)
+                Text(hasRadioIdentity ? "Идентификаторы радио внесены вручную — ожидают независимой проверки." : "Для проверки совместимости нужны Part Number и версия ПО радио.")
+                    .font(.caption.weight(.medium)).foregroundStyle(Theme.text2)
+            }
+            Text("Статус: подготовка данных, не активация. Переключатель SGW — только отметка пользователя, он не проверяет физический обход шлюза. Запись отключена: для этой версии Uconnect ещё не подтверждены адресация, параметр Performance Pages, формат данных и процедура проверки результата.")
+                .font(.caption2).foregroundStyle(Theme.warn)
+            Text("Важно: в документации JScan для WK/WK2 указано использовать адаптацию Performance Pages, а не SRT Mode Adaptation. Последняя относится к автомобилям с аппаратной комплектацией SRT. После подтверждённой адаптации радио иногда обновляет меню с задержкой до 24 часов или требует штатного перезапуска.")
+                .font(.caption2).foregroundStyle(Theme.text2)
+        }
+        .padding(12)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.stroke))
     }
 }
 
