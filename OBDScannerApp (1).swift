@@ -4750,7 +4750,36 @@ struct WK2SRTPreparationView: View {
             }
             .tint(Theme.accent)
 
-            Text("Статус: подготовка данных, не активация. Все отметки — заявления пользователя, а не результаты автоматической проверки. Запись отключена: для этой версии Uconnect ещё не подтверждены адресация, параметр Performance Pages, формат данных и процедура проверки результата.")
+            VStack(alignment: .leading, spacing: 9) {
+                Text("План активации SRT · три этапа")
+                    .font(.subheadline.weight(.bold)).foregroundStyle(.white)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("1. BCM — конфигурация автомобиля")
+                        .font(.caption.weight(.bold)).foregroundStyle(Theme.accent)
+                    Text("В Body Control Module → изменение конфигурации автомобиля найти «VehConfig 3: Vehicle is an SRT». В опубликованном примере для WK2 MY2015 параметр установлен в Yes. Это пример для конкретной конфигурации, а не универсальная настройка для всех годов и рынков. Перед изменением обязательно сохранить исходную конфигурацию и проверить последствия для селектора режимов/приборной панели.")
+                        .font(.caption2).foregroundStyle(Theme.text2)
+                }
+                Divider().overlay(Theme.stroke)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("2. Радио — Performance Pages")
+                        .font(.caption.weight(.bold)).foregroundStyle(Theme.accent)
+                    Text("В поддерживаемом инструменте кодирования искать отдельную адаптацию «Performance Pages» для RADIO/Uconnect. Не выбирать «SRT Mode Adaptation»: по документации JScan она предназначена для автомобиля с реальным SRT-оборудованием. Название и доступность параметра зависят от Part Number, версии ПО и года радио.")
+                        .font(.caption2).foregroundStyle(Theme.text2)
+                }
+                Divider().overlay(Theme.stroke)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("3. Перезапуск и проверка Uconnect")
+                        .font(.caption.weight(.bold)).foregroundStyle(Theme.accent)
+                    Text("После сохранения конфигурации выполнить штатный перезапуск RADIO только способом, который поддерживает выбранный диагностический инструмент и конкретное устройство. Если меню не появилось сразу, дать системе время на обновление конфигурации: JScan предупреждает, что иногда требуется до 24 часов или штатный hard reset по процедуре для конкретного радио. Не вынимать предохранители наугад.")
+                        .font(.caption2).foregroundStyle(Theme.text2)
+                }
+                Text("Ожидаемый результат: пункт Performance Pages/SRT в меню Uconnect и соответствующие экраны, если их поддерживают радио, приборная панель и конфигурация автомобиля. Это не превращает Jeep в SRT и не добавляет аппаратные функции SRT.")
+                    .font(.caption2.weight(.medium)).foregroundStyle(Theme.warn)
+            }
+            .padding(10)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
+
+            Text("Статус: в приложение добавлена проверенная последовательность из трёх этапов как инструкция. Автоматическая запись пока отключена: для вашего конкретного BCM и RADIO не подтверждены адресация, точные параметры, формат записи и безопасная процедура отката. Отметки совместимости и резервной копии не заменяют фактическую проверку.")
                 .font(.caption2).foregroundStyle(Theme.warn)
             Text("Важно: для WK/WK2 документация JScan указывает использовать адаптацию Performance Pages, а не SRT Mode Adaptation. После подтверждённой адаптации радио иногда обновляет меню с задержкой или требует штатного перезапуска.")
                 .font(.caption2).foregroundStyle(Theme.text2)
