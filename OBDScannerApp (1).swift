@@ -4667,6 +4667,11 @@ struct WK2VehicleCatalogView: View {
  // MARK: - Подготовка к проверке SRT Performance Pages на Uconnect
 
 struct WK2SRTPreparationView: View {
+    @EnvironmentObject private var obd: OBDService
+    @EnvironmentObject private var kit: ServiceKit
+    @State private var automaticCheckRunning = false
+    @State private var automaticCheckStatus = "Автоматическая проверка ещё не запускалась."
+
     @AppStorage("wk2.uconnect.radio.partNumber") private var radioPartNumber = ""
     @AppStorage("wk2.uconnect.radio.software") private var radioSoftware = ""
     @AppStorage("wk2.uconnect.radio.model") private var radioModel = ""
@@ -4751,7 +4756,59 @@ struct WK2SRTPreparationView: View {
             .tint(Theme.accent)
 
             VStack(alignment: .leading, spacing: 9) {
-                Text("План активации SRT · три этапа")
+                VStack(alignment: .leading, spacing: 8) {
+                Text("АВТОМАТИЧЕСКАЯ ДИАГНОСТИКА")
+                    .font(.caption.weight(.bold)).foregroundStyle(Theme.accent)
+                Text("Приложение самостоятельно проверит доступные стандартные ECU, запросит поддерживаемые идентификаторы и сохранит фактические ответы в инвентаризации. Это первый автоматический этап; он не сканирует RADIO/Uconnect по закрытым сетям или за SGW.")
+                    .font(.caption2).foregroundStyle(Theme.text2)
+                Button {
+                    guard obd.isConnected, !automaticCheckRunning else { return }
+                    automaticCheckRunning = true
+                    automaticCheckStatus = "Выполняется поиск стандартных ECU…"
+                    Task {
+                        await kit.scanECUs(obd: obd)
+                        if !kit.foundECUs.isEmpty {
+                            automaticCheckStatus = "Найдены блоки. Читаю идентификаторы…"
+                            await kit.readAllFoundECUIdentifiers(obd: obd)
+                            let saved = kit.saveWK2ModuleInventory(obd: obd)
+                            automaticCheckStatus = "\(saved) \(kit.message ?? "")"
+                        } else {
+                            automaticCheckStatus = kit.message ?? "Ответившие блоки не обнаружены на проверенных адресах."
+                        }
+                        automaticCheckRunning = false
+                    }
+                } label: {
+                    HStack {
+                        if automaticCheckRunning { ProgressView().tint(.white) }
+                        else { Image(systemName: "gearshape.2.fill") }
+                        Text(automaticCheckRunning ? "Идёт автоматическая проверка…" : "Запустить автоматическую проверку")
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(12)
+                    .background(Theme.accent.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .disabled(!obd.isConnected || automaticCheckRunning)
+                .opacity(obd.isConnected ? 1 : 0.5)
+                Text(automaticCheckStatus)
+                    .font(.caption2.weight(.medium)).foregroundStyle(Theme.text2)
+                if !obd.isConnected {
+                    Text("Подключите OBD-адаптер, чтобы запустить автоматическую проверку.")
+                        .font(.caption2).foregroundStyle(Theme.warn)
+                }
+                if let error = kit.error {
+                    Text(error).font(.caption2).foregroundStyle(Theme.bad)
+                }
+                if !kit.wk2ModuleInventory.isEmpty {
+                    Text("Сохранено блоков: \(kit.wk2ModuleInventory.count). Роли блоков не назначаются без подтверждённых идентификаторов.")
+                        .font(.caption2).foregroundStyle(Theme.ok)
+                }
+            }
+            .padding(10)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
+
+            Text("План активации SRT · три этапа")
                     .font(.subheadline.weight(.bold)).foregroundStyle(.white)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("1. BCM — конфигурация автомобиля")
