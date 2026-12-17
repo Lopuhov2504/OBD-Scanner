@@ -1382,6 +1382,11 @@ struct VehicleShowcase: View {
     }
 
     @MainActor private func identifyVehicle() async {
+        make = ""
+        model = ""
+        year = ""
+        imageURL = nil
+        lookupMessage = "Определяем автомобиль по VIN"
         guard vin.count == 17 else { lookupMessage = "Ожидается VIN из 17 символов"; return }
         do {
             var c = URLComponents(string: "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/\(vin)")
@@ -1400,70 +1405,81 @@ struct VehicleShowcase: View {
     }
 
     @MainActor private func loadRepresentativeImage() async {
-        // Ищем изображение именно по определённым VIN марке, модели и году.
-        // Commons предоставляет публичные изображения; это репрезентативное фото,
-        // а не подтверждение фактической комплектации или цвета конкретного авто.
-        let searchTerm = [year, make, model, "automobile"].filter { !$0.isEmpty }.joined(separator: " ")
+        // Фото ищется сразу после определения марки и модели сканером.
+        // Год и VIN в поисковый запрос не включаем: достаточно названия модели.
+        let modelSearch = [make, model].filter { !$0.isEmpty }.joined(separator: " ")
+        guard !modelSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            lookupMessage = "Модель не определена — фото пока недоступно"
+            return
+        }
+
+        imageURL = nil
+        lookupMessage = "Модель определена — загружаем фотографию"
+
         guard var components = URLComponents(string: "https://commons.wikimedia.org/w/api.php") else {
-            lookupMessage = "Автомобиль определён; поиск фото недоступен"
+            lookupMessage = "Поиск фотографий временно недоступен"
             return
         }
         components.queryItems = [
             URLQueryItem(name: "action", value: "query"),
             URLQueryItem(name: "generator", value: "search"),
-            URLQueryItem(name: "gsrsearch", value: searchTerm),
+            URLQueryItem(name: "gsrsearch", value: modelSearch),
             URLQueryItem(name: "gsrnamespace", value: "6"),
-            URLQueryItem(name: "gsrlimit", value: "20"),
+            URLQueryItem(name: "gsrlimit", value: "30"),
             URLQueryItem(name: "prop", value: "imageinfo"),
             URLQueryItem(name: "iiprop", value: "url"),
             URLQueryItem(name: "iiurlwidth", value: "1200"),
             URLQueryItem(name: "format", value: "json")
         ]
-        guard let url = components.url else { return }
+
+        guard let url = components.url else {
+            lookupMessage = "Не удалось сформировать поиск фотографий"
+            return
+        }
+
         do {
             var request = URLRequest(url: url)
-            request.timeoutInterval = 15
+            request.timeoutInterval = 20
             request.setValue("OBDScanner-iOS/1.0", forHTTPHeaderField: "Api-User-Agent")
             let (data, response) = try await URLSession.shared.data(for: request)
+
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let query = root["query"] as? [String: Any],
                   let pages = query["pages"] as? [String: [String: Any]] else {
-                lookupMessage = "Модель определена; фотографии не найдены"
+                lookupMessage = "Фотографии этой модели пока не найдены"
                 return
             }
 
-            let makeKey = make.lowercased()
             let modelKey = model.lowercased()
-            let yearKey = year
-            let ranked = pages.values.compactMap { page -> (Int, URL)? in
+            let makeKey = make.lowercased()
+            let candidates = pages.values.compactMap { page -> (Int, String, URL)? in
                 guard let title = page["title"] as? String,
                       let info = (page["imageinfo"] as? [[String: Any]])?.first,
                       let raw = (info["thumburl"] as? String) ?? (info["url"] as? String),
                       let image = URL(string: raw), image.scheme == "https" else { return nil }
 
-                let normalizedTitle = title
-                    .replacingOccurrences(of: "_", with: " ")
-                    .lowercased()
+                let name = title.replacingOccurrences(of: "_", with: " ").lowercased()
                 var score = 0
-                if !makeKey.isEmpty && normalizedTitle.contains(makeKey) { score += 5 }
-                if !modelKey.isEmpty && normalizedTitle.contains(modelKey) { score += 8 }
-                if !yearKey.isEmpty && normalizedTitle.contains(yearKey) { score += 3 }
-                if normalizedTitle.contains("logo") || normalizedTitle.contains("emblem")
-                    || normalizedTitle.contains("interior") || normalizedTitle.contains("engine") {
-                    score -= 10
+                if !modelKey.isEmpty && name.contains(modelKey) { score += 10 }
+                if !makeKey.isEmpty && name.contains(makeKey) { score += 4 }
+                if name.contains("logo") || name.contains("emblem") || name.contains("badge") {
+                    score -= 5
                 }
-                return (score, image)
+                return (score, name, image)
             }.sorted { $0.0 > $1.0 }
 
-            guard let best = ranked.first, best.0 > 0 else {
-                lookupMessage = "Модель определена; подходящее фото не найдено"
+            // Берём первое доступное фото из результатов поиска по марке/модели,
+            // даже если название файла не повторяет модель дословно.
+            guard let best = candidates.first else {
+                lookupMessage = "Фотографии этой модели пока не найдены"
                 return
             }
-            imageURL = best.1
-            lookupMessage = "Найдено похожее изображение по VIN"
+
+            imageURL = best.2
+            lookupMessage = "Фотография модели загружена"
         } catch {
-            lookupMessage = "Модель определена; фото временно недоступно"
+            lookupMessage = "Не удалось загрузить фото — проверьте интернет"
         }
     }
 }
