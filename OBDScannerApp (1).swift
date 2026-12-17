@@ -3050,6 +3050,7 @@ final class ServiceKit: ObservableObject {
         }
     }
 
+    @MainActor
     func loadOBDCapabilities(obd: OBDService) async {
         await run("Проверка поддерживаемых OBD-II PID…") {
             try await obd.readSupportedOBDPIDs()
@@ -3080,8 +3081,8 @@ final class ServiceKit: ObservableObject {
     /// Checks one manually supplied address pair using TesterPresent only.
     /// Addresses must come from verified documentation for the exact vehicle/interface.
     func scanManualECU(request: String, response: String, obd: OBDService) async {
-        guard let req = addr(request), let resp = addr(response),
-              req <= 0x7FF, resp <= 0x7FF, req != resp else {
+        // addr() уже проверяет HEX-формат и диапазон 000–7FF; значения остаются строками для CAN-команд.
+        guard let req = addr(request), let resp = addr(response), req != resp else {
             message = "Укажите два разных 11-битных CAN ID в HEX (000–7FF), взятых из документации на конкретный блок."
             return
         }
