@@ -26,7 +26,6 @@ Codemagic создаёт неподписанный IPA. Такой файл н�
 
 - OBD-II диагностика, чтение поддерживаемых PID и параметров.
 - История диагностики, Freeze Frame, графики Live Data, CSV/PDF экспорт.
-- Jeep Professional Hub для профиля Grand Cherokee WK2 2014 3.6 Pentastar Overland.
 - Каталог из 31 справочной позиции по системам и функциям WK2.
 - Стандартный UDS-поиск ECU на адресах 7E0–7E7.
 - Ручная проверка дополнительной пары 11-битных CAN ID: Request/Response.
