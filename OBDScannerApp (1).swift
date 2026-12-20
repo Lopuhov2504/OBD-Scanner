@@ -3086,16 +3086,6 @@ extension OBDService {
         _ = try await udsRequest([0x2E, UInt8(did >> 8), UInt8(did & 0xFF)] + data, timeout: 8)
     }
 
-    func readMemory(address: UInt32, size: Int, addrBytes: Int) async throws -> [UInt8] {
-        let n = min(max(addrBytes, 2), 4)
-        let alfid = UInt8((1 << 4) | n)   // 1 байт размера, n байт адреса
-        var req: [UInt8] = [0x23, alfid]
-        for i in stride(from: n - 1, through: 0, by: -1) { req.append(UInt8((address >> UInt32(8 * i)) & 0xFF)) }
-        req.append(UInt8(min(max(size, 1), 255)))
-        let p = try await udsRequest(req, timeout: 6)
-        return Array(p.dropFirst(1))
-    }
-
     func probeECU(_ req: Int) async -> Bool {
         do {
             return try await withECU(request: String(format: "%X", req), response: String(format: "%X", req + 8)) { () async throws -> Bool in
@@ -3341,11 +3331,6 @@ final class ServiceKit: ObservableObject {
     @Published var ecuInfo: [InfoItem] = []
     @Published var ecuInfoByAddress: [String: [InfoItem]] = [:]
     @Published var wk2ModuleInventory: [WK2ModuleRecord] = []
-
-    @Published var dumpProgress = 0.0
-    @Published var dumpBytes = 0
-    @Published var dumpURL: URL?
-    private var cancelFlag = false
 
     init() {
         functions = load("sk.functions") ?? []
@@ -3745,47 +3730,7 @@ final class ServiceKit: ObservableObject {
         }
     }
 
-    // Чтение памяти блока
-    func cancelDump() { cancelFlag = true }
 
-    func dump(request: String, response: String, start: UInt32, length: Int, chunk: Int, addrBytes: Int, obd: OBDService) async {
-        cancelFlag = false
-        dumpProgress = 0
-        dumpBytes = 0
-        dumpURL = nil
-        await run("Чтение памяти блока…") {
-            guard let rid = self.addr(request), let resp = self.addr(response) else {
-                throw OBDError.message("Неверный адрес блока.")
-            }
-            try await self.checkVoltage(obd)
-            let total = min(max(length, 1), 1_048_576)
-            var data = Data()
-            try await obd.withECU(request: rid, response: resp) { () async throws -> Void in
-                _ = try? await obd.udsRequest([0x10, 0x03])
-                var offset = 0
-                var n = 0
-                while offset < total {
-                    if self.cancelFlag { break }
-                    let size = min(chunk, total - offset)
-                    let addr = UInt32(truncatingIfNeeded: UInt64(start) + UInt64(offset))
-                    let bytes = try await obd.readMemory(address: addr, size: size, addrBytes: addrBytes)
-                    if bytes.isEmpty { throw OBDError.message("Блок вернул пустые данные по адресу 0x\(String(format: "%X", addr)).") }
-                    data.append(contentsOf: bytes)
-                    offset += bytes.count
-                    n += 1
-                    self.dumpBytes = data.count
-                    self.dumpProgress = min(Double(offset) / Double(total), 1)
-                    if n % 20 == 0 { _ = try? await obd.udsRequest([0x3E, 0x00], timeout: 2) }
-                }
-            }
-            guard !data.isEmpty else { throw OBDError.message("Данные не прочитаны.") }
-            let name = "ecu_\(rid)_\(String(format: "%08X", start)).bin"
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-            try data.write(to: url)
-            self.dumpURL = url
-            return (self.cancelFlag ? "Остановлено. " : "") + "Сохранено \(data.count) байт. Нажмите «Поделиться», чтобы сохранить файл в «Файлы»."
-        }
-    }
 }
 
 // MARK: - Сервис: общие элементы интерфейса
@@ -4371,7 +4316,6 @@ struct ServiceHomeView: View {
                             ServiceTile(title: "Блоки и версии ПО", subtitle: "Калибровка, номера прошивок", icon: "cpu") { ECUInfoView() }
                             ServiceTile(title: "Калибровки и адаптации", subtitle: "Процедуры по вашим профилям", icon: "slider.horizontal.3", expert: true) { CalibrationView() }
                             ServiceTile(title: "Скрытые функции", subtitle: "Кодирование по профилям", icon: "wand.and.stars", expert: true) { CodingView() }
-                            ServiceTile(title: "Копия данных блока", subtitle: "Чтение памяти в файл", icon: "externaldrive.badge.plus", expert: true) { DumpView() }
                         }
                     }
                     .padding(.horizontal, 18)
@@ -5615,96 +5559,6 @@ struct RoutineEditor: View {
                     Button { dismiss() } label: { Text("Отмена") }.buttonStyle(GhostButtonStyle(color: Theme.text2))
                 }
                 .padding(20)
-            }
-        }
-    }
-}
-
-// MARK: - Копия данных блока (чтение памяти)
-
-struct DumpView: View {
-    @EnvironmentObject var obd: OBDService
-    @EnvironmentObject var kit: ServiceKit
-    @State private var req = "7E0"
-    @State private var resp = "7E8"
-    @State private var start = "00000000"
-    @State private var length = "1024"
-    @State private var chunk = 128
-    @State private var addrBytes = 4
-    @State private var confirm = false
-
-    private var blocked: Bool { !obd.isConnected || kit.busyText != nil }
-
-    var body: some View {
-        RiskGate(title: "Копия данных блока") {
-            KitStatus()
-            if !obd.isConnected { NeedConnection() }
-            SafetyNote()
-
-            Label {
-                Text("Чтение памяти (UDS 0x23) не меняет данные блока, но работает только там, где производитель его разрешил. Большинство блоков требуют разблокировки (Security Access) и откажут — приложение не содержит обхода защиты. Полную копию прошивки обычно делают специальным оборудованием. Запись прошивки не поддерживается.")
-                    .font(.footnote).foregroundStyle(Theme.text2)
-            } icon: { Image(systemName: "info.circle").foregroundStyle(Theme.accent) }
-            .card()
-
-            Group {
-            SectionHeader(title: "Параметры чтения")
-            HStack(spacing: 10) { HexField(title: "Запрос", text: $req); HexField(title: "Ответ", text: $resp) }
-            HexField(title: "Начальный адрес (HEX)", text: $start)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Длина, байт (до 1 048 576)").font(.caption).foregroundStyle(Theme.text2)
-                TextField("1024", text: $length).keyboardType(.numberPad).fieldStyle()
-            }
-            HStack {
-                Text("Размер блока").foregroundStyle(.white)
-                Spacer()
-                Picker("Размер блока", selection: $chunk) {
-                    Text("64").tag(64)
-                    Text("128").tag(128)
-                    Text("240").tag(240)
-                }.pickerStyle(.segmented).frame(width: 190)
-            }
-            .card(padding: 12)
-            HStack {
-                Text("Байт в адресе").foregroundStyle(.white)
-                Spacer()
-                Picker("Байт в адресе", selection: $addrBytes) {
-                    Text("2").tag(2)
-                    Text("3").tag(3)
-                    Text("4").tag(4)
-                }.pickerStyle(.segmented).frame(width: 150)
-            }
-            .card(padding: 12)
-
-            }
-            Group {
-            Button { confirm = true } label: { Label("Начать чтение", systemImage: "arrow.down.doc") }
-                .buttonStyle(GlowButtonStyle()).dim(blocked)
-
-            if kit.busyText != nil {
-                VStack(alignment: .leading, spacing: 8) {
-                    ProgressView(value: kit.dumpProgress).tint(Theme.accent)
-                    Text("Прочитано \(kit.dumpBytes) байт").font(.caption).foregroundStyle(Theme.text2)
-                    Button { kit.cancelDump() } label: { Text("Остановить") }
-                        .buttonStyle(GhostButtonStyle(color: Theme.bad))
-                }
-                .card()
-            }
-            if let url = kit.dumpURL {
-                ShareLink(item: url) { Label("Поделиться файлом", systemImage: "square.and.arrow.up") }
-                    .buttonStyle(GhostButtonStyle())
-            }
-            }
-        }
-        .sheet(isPresented: $confirm) {
-            ConfirmSheet(title: "Прочитать память блока \(req)?",
-                         details: "Скорость через ELM327 невысокая: около 1 КБ за несколько секунд. Двигатель должен быть заглушен, зажигание включено.",
-                         actionTitle: "Начать") {
-                let a = UInt32(start.trimmingCharacters(in: .whitespaces), radix: 16) ?? 0
-                Task {
-                    await kit.dump(request: req, response: resp, start: a, length: Int(length) ?? 1024,
-                                   chunk: chunk, addrBytes: addrBytes, obd: obd)
-                }
             }
         }
     }
