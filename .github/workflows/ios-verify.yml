@@ -65,10 +65,10 @@ jobs:
             sleep 4
             xcrun simctl io "$DEVICE" screenshot "screenshots/$filename.png"
           }
-          capture 01-garage --screenshot-tab connect
-          capture 06-garage-bottom --screenshot-tab connect --screenshot-bottom
-          capture 02-bluetooth --screenshot-tab connect --screenshot-ble
-          capture 03-wifi --screenshot-tab connect --screenshot-wifi
+          capture 01-auto --screenshot-tab garage
+          capture 06-auto-bottom --screenshot-tab garage --screenshot-bottom
+          capture 02-bluetooth --screenshot-tab garage --screenshot-ble
+          capture 03-wifi --screenshot-tab garage --screenshot-wifi
           capture 04-diagnostics --screenshot-tab errors
           capture 05-live-data --screenshot-tab live
           capture 07-service --screenshot-tab service
