@@ -1415,11 +1415,10 @@ enum Haptics {
 }
 
 enum AppTab: String, CaseIterable, Identifiable {
-    case connect, live, errors, garage, service
+    case garage, live, errors, service
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .connect: return "Гараж"
         case .errors: return "Диагностика"
         case .live: return "Датчики"
         case .service: return "Сервис"
@@ -1428,7 +1427,6 @@ enum AppTab: String, CaseIterable, Identifiable {
     }
     var icon: String {
         switch self {
-        case .connect: return "car.side.fill"
         case .errors: return "stethoscope"
         case .live: return "speedometer"
         case .service: return "wrench.and.screwdriver"
@@ -1438,7 +1436,7 @@ enum AppTab: String, CaseIterable, Identifiable {
 }
 
 struct RootView: View {
-    @State private var tab: AppTab = .connect
+    @State private var tab: AppTab = .garage
 
     init() {
         #if DEBUG
@@ -1456,11 +1454,10 @@ struct RootView: View {
         VStack(spacing: 0) {
             Group {
                 switch tab {
-                case .connect: ConnectView(selectedTab: $tab)
                 case .errors: DiagnosticsView()
                 case .live: LiveDataView()
                 case .service: ServiceHomeView()
-                case .garage: GarageView()
+                case .garage: ConnectView(selectedTab: $tab)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1714,6 +1711,7 @@ struct ConnectView: View {
     @AppStorage("obdscanner.wifi.port") private var port = "35000"
     @State private var showWiFi = false
     @State private var showBluetooth = false
+    @State private var showVehicles = false
 
     init(selectedTab: Binding<AppTab>) {
         _selectedTab = selectedTab
@@ -1768,6 +1766,9 @@ struct ConnectView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $showVehicles) {
+                GarageView()
+            }
         }
     }
 
@@ -1775,7 +1776,7 @@ struct ConnectView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("МОЙ ГАРАЖ")
+                    Text("АВТО")
                         .font(.system(size: 31, weight: .black).italic())
                         .tracking(-0.7)
                         .lineLimit(1)
@@ -1897,7 +1898,7 @@ struct ConnectView: View {
                 quickAction(title: "Ошибки", subtitle: obd.codes.isEmpty ? "Сканирование DTC" : "\(obd.codes.count) кодов",
                             icon: "exclamationmark.triangle.fill", tab: .errors)
                 quickAction(title: "Датчики", subtitle: "Live Data", icon: "waveform.path.ecg", tab: .live)
-                quickAction(title: "Мой гараж", subtitle: "Автомобили", icon: "car.2.fill", tab: .garage)
+                quickAction(title: "Мои авто", subtitle: "Сохранённые VIN", icon: "car.2.fill", tab: .garage)
             }
         }
     }
@@ -1905,7 +1906,11 @@ struct ConnectView: View {
     private func quickAction(title: String, subtitle: String, icon: String, tab: AppTab) -> some View {
         Button {
             Haptics.tap()
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) { selectedTab = tab }
+            if tab == .garage {
+                showVehicles = true
+            } else {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) { selectedTab = tab }
+            }
         } label: {
             VStack(alignment: .leading, spacing: 9) {
                 Image(systemName: icon).font(.system(size: 19, weight: .semibold))
@@ -2553,7 +2558,7 @@ struct DiagnosticsView: View {
             .opacity(canScan ? 1 : 0.5)
             .disabled(!canScan)
             if !obd.isConnected {
-                Text("Сначала подключитесь к адаптеру на вкладке «Гараж»")
+                Text("Сначала подключитесь к адаптеру на вкладке «Авто»")
                     .font(.footnote).foregroundStyle(Theme.text2)
             }
         }
@@ -5858,6 +5863,7 @@ struct GarageVehicle: Identifiable, Codable, Equatable {
 }
 
 struct GarageView: View {
+    @Environment(\.dismiss) private var dismiss
     @AppStorage("obdscanner.garage.vehicles") private var savedVehicles = "[]"
     @State private var vehicles: [GarageVehicle] = []
     @State private var showingAdd = false
@@ -5875,7 +5881,16 @@ struct GarageView: View {
                 AppBackground()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        ScreenTitle(text: "Мой гараж")
+                        HStack(alignment: .top) {
+                            ScreenTitle(text: "Мои автомобили")
+                            Button { dismiss() } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.title2)
+                                    .foregroundStyle(Theme.text2)
+                                    .padding(8)
+                            }
+                            .accessibilityLabel("Закрыть")
+                        }
                         HStack(spacing: 12) {
                             Image(systemName: "car.2.fill")
                                 .font(.system(size: 28))
@@ -5899,7 +5914,7 @@ struct GarageView: View {
                             VStack(spacing: 12) {
                                 Image(systemName: "car.side")
                                     .font(.system(size: 48)).foregroundStyle(Theme.accent.opacity(0.8))
-                                Text("Гараж пока пуст")
+                                Text("Нет сохранённых автомобилей")
                                     .font(.headline).foregroundStyle(.white)
                                 Text("Добавьте автомобиль — приложение сохранит его VIN на этом iPhone.")
                                     .font(.subheadline).multilineTextAlignment(.center)
@@ -5933,11 +5948,11 @@ struct GarageView: View {
                                 .contextMenu {
                                     Button(role: .destructive) {
                                         delete(vehicle)
-                                    } label: { Label("Удалить из гаража", systemImage: "trash") }
+                                    } label: { Label("Удалить автомобиль", systemImage: "trash") }
                                 }
                             }
                         }
-                        Text("Данные гаража хранятся локально на устройстве. Добавление автомобиля не подключает его к OBD-адаптеру.")
+                        Text("Сохранённые автомобили хранятся локально. Добавление автомобиля не подключает его к OBD-адаптеру.")
                             .font(.caption2).foregroundStyle(Theme.text2)
                     }
                     .padding(.horizontal, 18)
