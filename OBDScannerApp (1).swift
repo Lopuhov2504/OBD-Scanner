@@ -1451,19 +1451,27 @@ struct RootView: View {
     }
 
     var body: some View {
-        Group {
-            switch tab {
-            case .connect: ConnectView(selectedTab: $tab)
-            case .errors: DiagnosticsView()
-            case .live: LiveDataView()
-            case .service: ServiceHomeView()
-            case .garage: GarageView()
+        // Keep the content viewport and the tab bar as separate layout siblings.
+        // NavigationStack and ScrollView must never paint underneath the tab bar.
+        VStack(spacing: 0) {
+            Group {
+                switch tab {
+                case .connect: ConnectView(selectedTab: $tab)
+                case .errors: DiagnosticsView()
+                case .live: LiveDataView()
+                case .service: ServiceHomeView()
+                case .garage: GarageView()
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+
+            FloatingTabBar(selection: $tab)
+                .frame(maxWidth: .infinity)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            FloatingTabBar(selection: $tab)
-        }
         .background { AppBackground() }
     }
 }
@@ -1733,18 +1741,30 @@ struct ConnectView: View {
         NavigationStack {
             ZStack {
                 AppBackground()
-                ScrollView {
-                    VStack(spacing: 16) {
-                        hero
-                        connectionPanel
-                        if obd.isConnected && obd.vin.count == 17 { VehicleShowcase(vin: obd.vin) }
-                        dashboardPanel
-                        diagnosticLaunch
-                        quickActions
-                        logCard
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 16) {
+                            hero
+                            connectionPanel
+                            if obd.isConnected && obd.vin.count == 17 { VehicleShowcase(vin: obd.vin) }
+                            dashboardPanel
+                            diagnosticLaunch
+                            quickActions
+                            logCard
+                            Color.clear.frame(height: 1).id("connect-bottom")
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 24)
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 18)
+                    #if DEBUG
+                    .task {
+                        if ProcessInfo.processInfo.arguments.contains("--screenshot-bottom") {
+                            try? await Task.sleep(nanoseconds: 600_000_000)
+                            guard !Task.isCancelled else { return }
+                            proxy.scrollTo("connect-bottom", anchor: .bottom)
+                        }
+                    }
+                    #endif
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -2403,7 +2423,7 @@ struct DiagnosticsView: View {
                         historySection
                     }
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 18)
+                    .padding(.bottom, 24)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -2679,7 +2699,7 @@ struct DTCDetailView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 12)
-                    .padding(.bottom, 110)
+                    .padding(.bottom, 24)
             }
         }
         .navigationTitle(dtc.code)
@@ -2817,7 +2837,7 @@ struct LiveDataView: View {
                         liveChart
                     }
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 18)
+                    .padding(.bottom, 24)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -3796,7 +3816,7 @@ struct Screen<Content: View>: View {
                 VStack(spacing: 16) { content }
                     .padding(.horizontal, 18)
                     .padding(.vertical, 12)
-                    .padding(.bottom, 110)
+                    .padding(.bottom, 24)
             }
         }
         .navigationTitle(title)
@@ -4356,7 +4376,7 @@ struct ServiceHomeView: View {
                         }
                     }
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 18)
+                    .padding(.bottom, 24)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -6175,7 +6195,7 @@ struct GarageView: View {
                             .font(.caption2).foregroundStyle(Theme.text2)
                     }
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 18)
+                    .padding(.bottom, 24)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
