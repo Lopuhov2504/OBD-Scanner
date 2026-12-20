@@ -4369,7 +4369,6 @@ struct ServiceHomeView: View {
                             ServiceTile(title: "История обслуживания", subtitle: "Масло, фильтры, пробег и расходы", icon: "book.closed") { MaintenanceLogView() }
                             ServiceTile(title: "Напоминания ТО", subtitle: "Сроки и плановый пробег", icon: "bell.badge") { MaintenanceRemindersView() }
                             ServiceTile(title: "Блоки и версии ПО", subtitle: "Калибровка, номера прошивок", icon: "cpu") { ECUInfoView() }
-                            ServiceTile(title: "Jeep Professional", subtitle: "WK2 · диагностика и справочник систем", icon: "car.side.fill", expert: true) { JeepProfessionalView() }
                             ServiceTile(title: "Калибровки и адаптации", subtitle: "Процедуры по вашим профилям", icon: "slider.horizontal.3", expert: true) { CalibrationView() }
                             ServiceTile(title: "Скрытые функции", subtitle: "Кодирование по профилям", icon: "wand.and.stars", expert: true) { CodingView() }
                             ServiceTile(title: "Копия данных блока", subtitle: "Чтение памяти в файл", icon: "externaldrive.badge.plus", expert: true) { DumpView() }
@@ -4384,113 +4383,6 @@ struct ServiceHomeView: View {
     }
 }
 
-
-// MARK: - Jeep Professional
-
-struct JeepProfessionalView: View {
-    @EnvironmentObject var obd: OBDService
-    @EnvironmentObject var kit: ServiceKit
-
-    var body: some View {
-        Screen(title: "Jeep Professional") {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 8) {
-                    SectionHeader(title: "Jeep Grand Cherokee WK2", subtitle: "Профессиональный раздел диагностики")
-                    HStack(spacing: 8) {
-                        Pill(text: "2014", color: Theme.accent)
-                        Pill(text: "3.6 Pentastar", color: Theme.accent)
-                        Pill(text: "Overland", color: Theme.ok)
-                    }
-                    Text("Раздел объединяет профиль WK2, справочник конфигураций и сервисных процедур, а также сохранённые идентификаторы обнаруженных блоков. Данные автомобиля и доступность функций необходимо подтверждать фактическим сканированием.")
-                        .font(.caption).foregroundStyle(Theme.text2)
-                }
-                .card()
-
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionHeader(title: "Подключение и безопасность", subtitle: obd.isConnected ? "OBD-адаптер подключён" : "Нет активного подключения")
-                    HStack {
-                        Text("Адаптер")
-                        Spacer()
-                        Text(obd.isConnected ? obd.connectedAdapterName : "Не подключён")
-                            .foregroundStyle(obd.isConnected ? Theme.ok : Theme.text2)
-                    }
-                    .font(.subheadline)
-                    HStack {
-                        Text("Протокол")
-                        Spacer()
-                        Text(obd.protocolName.isEmpty ? "Не определён" : obd.protocolName)
-                            .foregroundStyle(Theme.accent)
-                    }
-                    .font(.subheadline)
-                    Text(obd.isConnected
-                         ? "Связь с адаптером установлена. Это ещё не подтверждает доступ ко всем модулям Jeep/FCA или к кузовной CAN-шине."
-                         : "Подключите совместимый адаптер на вкладке «Связь». Возможности зависят от интерфейса, протокола и установленного оборудования.")
-                        .font(.caption).foregroundStyle(Theme.text2)
-                    Text("Не отправляются неподтверждённые команды записи и кодирования. Каталог ниже носит справочный характер.")
-                        .font(.caption.weight(.medium)).foregroundStyle(Theme.warn)
-                }
-                .card()
-
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionHeader(title: "Паспорт обнаруженных блоков", subtitle: "Локально сохранённые результаты сканирования")
-                    HStack(spacing: 12) {
-                        Image(systemName: "cpu").font(.title2).foregroundStyle(Theme.accent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(kit.wk2ModuleInventory.count) записей ECU")
-                                .font(.headline).foregroundStyle(.white)
-                            Text("Только фактически обнаруженные адреса")
-                                .font(.caption).foregroundStyle(Theme.text2)
-                        }
-                        Spacer()
-                    }
-                    if kit.wk2ModuleInventory.isEmpty {
-                        Text("Паспорт пока пуст. Откройте сканирование блоков, выполните поиск и сохраните результаты.")
-                            .font(.caption).foregroundStyle(Theme.text2)
-                    } else {
-                        ForEach(kit.wk2ModuleInventory.sorted { $0.scannedAt > $1.scannedAt }.prefix(5)) { module in
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("ECU \(module.request) → \(module.response)")
-                                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                                Text(module.partNumber.isEmpty ? "Номер детали не считан" : "Деталь: \(module.partNumber)")
-                                    .font(.caption).foregroundStyle(Theme.text2)
-                                if !module.softwareNumber.isEmpty {
-                                    Text("ПО: \(module.softwareNumber)")
-                                        .font(.caption).foregroundStyle(Theme.text2)
-                                }
-                                Text("Сканирование: \(module.scannedAt.formatted(date: .abbreviated, time: .shortened))")
-                                    .font(.caption2).foregroundStyle(Theme.text2)
-                            }
-                            .padding(.vertical, 5)
-                            if module.id != kit.wk2ModuleInventory.sorted(by: { $0.scannedAt > $1.scannedAt }).prefix(5).last?.id {
-                                Divider().overlay(Theme.stroke)
-                            }
-                        }
-                    }
-                }
-                .card()
-
-                NavigationLink {
-                    ECUInfoView()
-                } label: {
-                    HStack {
-                        Image(systemName: "cpu")
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Открыть сканирование ECU").font(.subheadline.weight(.semibold))
-                            Text("Поиск, чтение VIN и идентификаторов ПО").font(.caption).foregroundStyle(Theme.text2)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").foregroundStyle(Theme.accent)
-                    }
-                    .card()
-                }
-                .buttonStyle(.plain)
-
-                WK2ModuleMapView()
-                WK2VehicleCatalogView()
-            }
-        }
-    }
-}
 
 // MARK: - Готовность к техосмотру
 
