@@ -71,6 +71,7 @@ jobs:
           capture 03-wifi --screenshot-tab connect --screenshot-wifi
           capture 04-diagnostics --screenshot-tab errors
           capture 05-live-data --screenshot-tab live
+          capture 07-service --screenshot-tab service
       - name: Upload screenshots
         uses: actions/upload-artifact@v4
         with:
