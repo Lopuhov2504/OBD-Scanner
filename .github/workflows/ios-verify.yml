@@ -6,9 +6,38 @@ on:
 permissions:
   contents: read
 jobs:
-  verify-ios:
+  build-device:
     runs-on: macos-15
-    timeout-minutes: 35
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate project
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          swift scripts/generate_app_icon.swift Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          xcodegen generate --spec project.yml
+      - name: Build unsigned device archive
+        run: |
+          set -o pipefail
+          xcodebuild -project OBDScanner.xcodeproj -scheme OBDScanner -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$PWD/build/OBDScanner.xcarchive" CODE_SIGNING_ALLOWED=NO archive | tee device-build.log
+          mkdir -p build/ipa/Payload
+          cp -R "build/OBDScanner.xcarchive/Products/Applications/OBD Scanner.app" build/ipa/Payload/
+          (cd build/ipa && zip -qry ../OBD-Scanner-unsigned.ipa Payload)
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: OBD-Scanner-unsigned
+          path: build/OBD-Scanner-unsigned.ipa
+          if-no-files-found: error
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-device-log
+          path: device-build.log
+  capture-simulator:
+    runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Generate project
@@ -26,7 +55,7 @@ jobs:
           DEVICE="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; runtimes=json.load(sys.stdin)["devices"]; phones=[d for key,ds in reversed(list(runtimes.items())) if "iOS" in key for d in ds if d.get("isAvailable") and d["name"].startswith("iPhone") and "SE" not in d["name"]]; print(phones[0]["udid"])')"
           xcrun simctl boot "$DEVICE" || true
           xcrun simctl bootstatus "$DEVICE" -b
-          xcrun simctl status_bar "$DEVICE" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+          xcrun simctl status_bar "$DEVICE" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100 || true
           xcrun simctl install "$DEVICE" "$PWD/build/simulator/Build/Products/Debug-iphonesimulator/OBD Scanner.app"
           mkdir -p screenshots
           capture() {
@@ -47,24 +76,9 @@ jobs:
           name: OBD-Scanner-iPhone-screenshots
           path: screenshots/
           if-no-files-found: error
-      - name: Build unsigned device archive
-        run: |
-          set -o pipefail
-          xcodebuild -project OBDScanner.xcodeproj -scheme OBDScanner -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$PWD/build/OBDScanner.xcarchive" CODE_SIGNING_ALLOWED=NO archive | tee device-build.log
-          mkdir -p build/ipa/Payload
-          cp -R "build/OBDScanner.xcarchive/Products/Applications/OBD Scanner.app" build/ipa/Payload/
-          (cd build/ipa && zip -qry ../OBD-Scanner-unsigned.ipa Payload)
-      - name: Upload unsigned IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: OBD-Scanner-unsigned
-          path: build/OBD-Scanner-unsigned.ipa
-          if-no-files-found: error
-      - name: Upload build logs
+      - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Xcode-build-logs
-          path: |
-            simulator-build.log
-            device-build.log
+          name: capture-simulator-log
+          path: simulator-build.log
