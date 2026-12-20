@@ -237,8 +237,11 @@ final class BLETransport: NSObject, ObservableObject, OBDTransport, CBCentralMan
     private var peripheral: CBPeripheral?
     private var writeChar: CBCharacteristic?
     private var notifyChar: CBCharacteristic?
-    private var anyWrite: CBCharacteristic?
-    private var anyNotify: CBCharacteristic?
+    private var candidatePairs: [(CBCharacteristic, CBCharacteristic, Int)] = []
+    private var scanID = UUID()
+    private var connectID = UUID()
+    private var pendingWrites: [Data] = []
+    private var waitingForWrite = false
     private var servicesLeft = 0
     private var ready = false
     private var completion: ((Result<Void, Error>) -> Void)?
@@ -256,65 +259,122 @@ final class BLETransport: NSObject, ObservableObject, OBDTransport, CBCentralMan
                 : "Bluetooth ещё не готов. Подождите и повторите поиск."
             return
         }
+        stopScan()
+        let id = scanID
         devices = []
         found = [:]
         btMessage = "Ищем BLE-адаптеры. Для vLinker MS нужен режим BLE+BT."
         central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
         isScanning = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
-            guard let self, self.isScanning else { return }
+            guard let self, self.isScanning, self.scanID == id else { return }
             self.stopScan()
             self.btMessage = self.devices.isEmpty
                 ? "BLE-устройства не найдены. Проверьте режим BLE+BT и повторите поиск."
-                : "Найдено устройств: \(self.devices.count). Выберите vLinker MS."
+                : "Найдено устройств: \(self.devices.count). Выберите свой OBD-II адаптер."
         }
     }
 
     func stopScan() {
+        scanID = UUID()
         central.stopScan()
         isScanning = false
     }
 
     // Подключение
     func connect(_ id: UUID, completion: @escaping (Result<Void, Error>) -> Void) {
+        guard central.state == .poweredOn else {
+            completion(.failure(OBDError.message("Bluetooth недоступен. Проверьте настройки iPhone.")))
+            return
+        }
         guard let p = found[id] else {
             completion(.failure(OBDError.message("Устройство не найдено. Повторите поиск.")))
             return
         }
+        guard p.state == .disconnected else {
+            completion(.failure(OBDError.message("Дождитесь отключения адаптера и повторите попытку.")))
+            return
+        }
         stopScan()
+        let attempt = UUID()
+        connectID = attempt
         self.completion = completion
         peripheral = p
         p.delegate = self
-        writeChar = nil; notifyChar = nil; anyWrite = nil; anyNotify = nil
+        writeChar = nil; notifyChar = nil
+        candidatePairs = []
+        servicesLeft = 0
         ready = false
         central.connect(p, options: nil)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
-            self?.finish(.failure(OBDError.message("Не удалось подключиться к адаптеру (таймаут).")))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+            guard let self, self.connectID == attempt else { return }
+            self.finish(.failure(OBDError.message("Не удалось открыть BLE-канал. Проверьте режим адаптера и повторите поиск.")))
         }
     }
 
-    private func finish(_ r: Result<Void, Error>) {
-        guard let c = completion else { return }
+    private func finish(_ result: Result<Void, Error>) {
+        guard let callback = completion else { return }
         completion = nil
-        c(r)
-        if case .failure = r, let p = peripheral { central.cancelPeripheralConnection(p) }
+        switch result {
+        case .success:
+            ready = true
+            btMessage = "BLE-канал открыт"
+        case .failure:
+            close()
+            btMessage = "Не удалось открыть BLE-канал"
+        }
+        callback(result)
+    }
+
+    private func lostConnection() {
+        if completion != nil {
+            finish(.failure(OBDError.message("Связь с Bluetooth-адаптером потеряна.")))
+        } else if peripheral != nil {
+            let callback = onClosed
+            close()
+            callback?()
+        }
     }
 
     // OBDTransport
     func send(_ text: String) {
-        guard let p = peripheral, let c = writeChar, let data = text.data(using: .utf8) else { return }
-        let type: CBCharacteristicWriteType = c.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
-        let chunk = max(20, p.maximumWriteValueLength(for: type))
+        guard ready, let p = peripheral, let c = writeChar,
+              let data = text.data(using: .utf8) else { return }
+        let type: CBCharacteristicWriteType = c.properties.contains(.write) ? .withResponse : .withoutResponse
+        let chunk = max(1, p.maximumWriteValueLength(for: type))
         var offset = 0
         while offset < data.count {
             let end = min(offset + chunk, data.count)
-            p.writeValue(data.subdata(in: offset..<end), for: c, type: type)
+            pendingWrites.append(data.subdata(in: offset..<end))
             offset = end
+        }
+        flushWrites()
+    }
+
+    private func flushWrites() {
+        guard ready, let p = peripheral, let c = writeChar else { return }
+        if c.properties.contains(.write) {
+            guard !waitingForWrite, !pendingWrites.isEmpty else { return }
+            waitingForWrite = true
+            p.writeValue(pendingWrites.removeFirst(), for: c, type: .withResponse)
+        } else {
+            while !pendingWrites.isEmpty, p.canSendWriteWithoutResponse {
+                p.writeValue(pendingWrites.removeFirst(), for: c, type: .withoutResponse)
+            }
         }
     }
 
     func close() {
-        if let p = peripheral { central.cancelPeripheralConnection(p) }
+        connectID = UUID()
+        let p = peripheral
+        peripheral = nil
+        completion = nil
+        ready = false
+        writeChar = nil; notifyChar = nil
+        candidatePairs = []
+        pendingWrites = []
+        waitingForWrite = false
+        if let p { central.cancelPeripheralConnection(p) }
     }
 
     // CBCentralManagerDelegate
@@ -326,12 +386,17 @@ final class BLETransport: NSObject, ObservableObject, OBDTransport, CBCentralMan
         case .unsupported: btMessage = "Bluetooth LE не поддерживается"
         default: btMessage = "Bluetooth недоступен"
         }
+        if central.state != .poweredOn {
+            stopScan()
+            lostConnection()
+        }
     }
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        guard isScanning else { return }
         let advertisedName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
-        let resolvedName = peripheral.name ?? advertisedName
+        let resolvedName = advertisedName ?? peripheral.name
         // Некоторые BLE-адаптеры не передают имя в advertisement.
         // Показываем и такие устройства, чтобы пользователь мог проверить подключение.
         let name = (resolvedName?.isEmpty == false)
@@ -344,21 +409,24 @@ final class BLETransport: NSObject, ObservableObject, OBDTransport, CBCentralMan
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard self.peripheral === peripheral, completion != nil else { return }
         peripheral.discoverServices(nil)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        guard self.peripheral === peripheral else { return }
         finish(.failure(error ?? OBDError.message("Ошибка подключения")))
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        if completion != nil { finish(.failure(OBDError.message("Адаптер отключился во время подключения."))) }
-        writeChar = nil
-        onClosed?()
+        guard self.peripheral === peripheral, peripheral.state == .disconnected else { return }
+        lostConnection()
     }
 
     // CBPeripheralDelegate
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard self.peripheral === peripheral, completion != nil else { return }
+        if let error { finish(.failure(error)); return }
         guard let services = peripheral.services, !services.isEmpty else {
             finish(.failure(OBDError.message("У устройства нет сервисов. Это точно OBD-адаптер с Bluetooth LE?")))
             return
@@ -368,44 +436,58 @@ final class BLETransport: NSObject, ObservableObject, OBDTransport, CBCentralMan
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard self.peripheral === peripheral, completion != nil, servicesLeft > 0 else { return }
         servicesLeft -= 1
-        var w: CBCharacteristic?
-        var n: CBCharacteristic?
-        for ch in service.characteristics ?? [] {
-            if n == nil, ch.properties.contains(.notify) || ch.properties.contains(.indicate) { n = ch }
-            if w == nil, ch.properties.contains(.write) || ch.properties.contains(.writeWithoutResponse) { w = ch }
-        }
         let standard = ["1800", "1801", "180A", "180F"]
-        if !standard.contains(service.uuid.uuidString) {
-            if writeChar == nil, let w, let n { writeChar = w; notifyChar = n }
-            if anyWrite == nil { anyWrite = w }
-            if anyNotify == nil { anyNotify = n }
-        }
-        if !ready, writeChar != nil {
-            activate(peripheral)
-        } else if servicesLeft == 0, !ready {
-            if let w = anyWrite, let n = anyNotify {
-                writeChar = w; notifyChar = n
-                activate(peripheral)
-            } else {
-                finish(.failure(OBDError.message("Не найдены каналы обмена данными. Адаптер не подходит.")))
+        if error == nil, !standard.contains(service.uuid.uuidString) {
+            let characteristics = service.characteristics ?? []
+            let writes = characteristics.filter { $0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse) }
+            let notifications = characteristics.filter { $0.properties.contains(.notify) || $0.properties.contains(.indicate) }
+            for w in writes {
+                for n in notifications {
+                    let uuid = service.uuid.uuidString.uppercased()
+                    var score = ["FFF0", "FFE0", "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"].contains(uuid) ? 10 : 0
+                    if w.uuid.uuidString.hasPrefix("6E400002") && n.uuid.uuidString.hasPrefix("6E400003") { score += 20 }
+                    if w !== n { score += 1 }
+                    candidatePairs.append((w, n, score))
+                }
             }
         }
-    }
-
-    private func activate(_ p: CBPeripheral) {
-        guard let n = notifyChar else { return }
-        ready = true
-        p.setNotifyValue(true, for: n)
+        guard servicesLeft == 0 else { return }
+        guard let pair = candidatePairs.max(by: { $0.2 < $1.2 }) else {
+            finish(.failure(OBDError.message("Не найден BLE-сервис с каналами записи и уведомлений. Проверьте совместимость адаптера.")))
+            return
+        }
+        writeChar = pair.0; notifyChar = pair.1
+        peripheral.setNotifyValue(true, for: pair.1)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
-        if let error { finish(.failure(error)) } else { finish(.success(())) }
+        guard self.peripheral === peripheral, characteristic === notifyChar else { return }
+        if let error { finish(.failure(error)); return }
+        if characteristic.isNotifying {
+            finish(.success(()))
+        } else {
+            lostConnection()
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard let data = characteristic.value, !data.isEmpty else { return }
+        guard self.peripheral === peripheral, ready, characteristic === notifyChar, error == nil,
+              let data = characteristic.value, !data.isEmpty else { return }
         onReceive?(String(decoding: data, as: UTF8.self))
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard self.peripheral === peripheral, characteristic === writeChar else { return }
+        waitingForWrite = false
+        if error != nil { lostConnection(); return }
+        flushWrites()
+    }
+
+    func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        guard self.peripheral === peripheral else { return }
+        flushWrites()
     }
 }
 
@@ -414,51 +496,71 @@ final class WiFiTransport: OBDTransport {
     var onReceive: ((String) -> Void)?
     var onClosed: (() -> Void)?
     private var connection: NWConnection?
+    private var completion: ((Result<Void, Error>) -> Void)?
 
     func connect(host: String, port: UInt16, completion: @escaping (Result<Void, Error>) -> Void) {
-        guard let p = NWEndpoint.Port(rawValue: port) else {
-            completion(.failure(OBDError.message("Неверный порт")))
+        guard port > 0, let p = NWEndpoint.Port(rawValue: port) else {
+            completion(.failure(OBDError.message("Неверный TCP-порт")))
             return
         }
         let c = NWConnection(host: NWEndpoint.Host(host), port: p, using: .tcp)
         connection = c
-        var done = false
-        c.stateUpdateHandler = { [weak self] state in
+        self.completion = completion
+        c.stateUpdateHandler = { [weak self, weak c] state in
+            guard let self, let c, self.connection === c else { return }
             switch state {
             case .ready:
-                if !done { done = true; completion(.success(())); self?.receiveLoop() }
-            case .failed(let e):
-                if !done { done = true; completion(.failure(e)) } else { self?.onClosed?() }
+                guard let callback = self.completion else { return }
+                self.completion = nil
+                callback(.success(()))
+                self.receiveLoop(c)
+            case .failed(let error):
+                self.connectionLost(error)
             case .cancelled:
-                if done { self?.onClosed?() }
+                self.connectionLost(OBDError.notConnected)
             default: break
             }
         }
         c.start(queue: .main)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-            if !done {
-                done = true
-                c.cancel()
-                completion(.failure(OBDError.message("Не удалось подключиться по Wi-Fi. Вы подключены к сети адаптера?")))
-            }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self, weak c] in
+            guard let self, let c, self.connection === c, self.completion != nil else { return }
+            self.connectionLost(OBDError.message("Таймаут Wi-Fi. Проверьте сеть адаптера, IP, порт и разрешение локальной сети."))
         }
     }
 
-    private func receiveLoop() {
-        connection?.receive(minimumIncompleteLength: 1, maximumLength: 1024) { [weak self] data, _, isComplete, error in
-            if let data, !data.isEmpty { self?.onReceive?(String(decoding: data, as: UTF8.self)) }
-            if error != nil || isComplete { self?.onClosed?(); return }
-            self?.receiveLoop()
+    private func receiveLoop(_ c: NWConnection) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self, weak c] data, _, isComplete, error in
+            guard let self, let c, self.connection === c else { return }
+            if let data, !data.isEmpty { self.onReceive?(String(decoding: data, as: UTF8.self)) }
+            if error != nil || isComplete {
+                self.connectionLost(error.map { $0 as Error } ?? OBDError.notConnected)
+                return
+            }
+            self.receiveLoop(c)
         }
+    }
+
+    private func connectionLost(_ error: Error) {
+        let callback = completion
+        let closed = onClosed
+        close()
+        if let callback { callback(.failure(error)) } else { closed?() }
     }
 
     func send(_ text: String) {
-        connection?.send(content: text.data(using: .utf8), completion: .contentProcessed { _ in })
+        guard let c = connection else { return }
+        c.send(content: text.data(using: .utf8), completion: .contentProcessed { [weak self, weak c] error in
+            guard let self, let c, self.connection === c, let error else { return }
+            self.connectionLost(error)
+        })
     }
 
     func close() {
-        connection?.cancel()
+        let c = connection
         connection = nil
+        completion = nil
+        c?.stateUpdateHandler = nil
+        c?.cancel()
     }
 }
 
@@ -491,8 +593,12 @@ final class OBDService: ObservableObject {
     @Published var freezeFrame: [FreezeFrameItem] = []
     @Published var supportedOBDPIDs: [OBDPIDCapability] = []
 
+    @Published private(set) var linkKind: LinkKind?
     private var transport: OBDTransport?
-    private var isCAN = true
+    private var sessionID = UUID()
+    private var sessionTask: Task<Void, Never>?
+    @TaskLocal private static var commandSession: UUID?
+    private var isCAN = false
     private var buffer = ""
     private var waiter: CheckedContinuation<String, Error>?
     private var timeoutTask: Task<Void, Never>?
@@ -517,87 +623,117 @@ final class OBDService: ObservableObject {
     // MARK: Подключение
 
     func connectBLE(_ device: BLEDevice) {
-        guard !isConnecting else { return }
-        disconnect()
-        isConnecting = true
-        status = "Подключение к \(device.name)…"
+        guard !isConnecting, !isConnected, !busy, !isWorking else { return }
+        let id = beginConnection(ble, kind: .ble, status: "Подключение к \(device.name)…")
         ble.connect(device.id) { [weak self] result in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.sessionID == id else { return }
                 switch result {
-                case .success: self.startSession(self.ble, name: device.name)
-                case .failure(let e): self.failConnect(e.localizedDescription)
+                case .success: self.startSession(name: device.name, id: id)
+                case .failure(let e): self.failConnect(e.localizedDescription, id: id)
                 }
             }
         }
     }
 
     func connectWiFi(host: String, port: UInt16) {
-        guard !isConnecting else { return }
-        disconnect()
-        isConnecting = true
-        status = "Подключение к \(host):\(port)…"
+        guard !isConnecting, !isConnected, !busy, !isWorking else { return }
+        let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !address.isEmpty, !address.contains(where: { $0.isWhitespace }), port > 0 else {
+            status = "Укажите корректный IP или имя хоста и TCP-порт (1–65535)."
+            return
+        }
         let w = WiFiTransport()
-        w.connect(host: host, port: port) { [weak self] result in
+        let id = beginConnection(w, kind: .wifi, status: "Подключение к \(address):\(port)…")
+        w.connect(host: address, port: port) { [weak self] result in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.sessionID == id else { return }
                 switch result {
-                case .success: self.startSession(w, name: "Wi-Fi адаптер")
-                case .failure(let e): self.failConnect(e.localizedDescription)
+                case .success: self.startSession(name: "Wi-Fi · \(address):\(port)", id: id)
+                case .failure(let e): self.failConnect(e.localizedDescription, id: id)
                 }
             }
         }
     }
 
-    private func startSession(_ t: OBDTransport, name: String) {
+    private func beginConnection(_ t: OBDTransport, kind: LinkKind, status message: String) -> UUID {
+        disconnect()
+        let id = sessionID
         transport = t
-        t.onReceive = { [weak self] s in Task { @MainActor in self?.handleIncoming(s) } }
-        t.onClosed = { [weak self] in Task { @MainActor in self?.handleClosed() } }
+        linkKind = kind
+        isConnecting = true
+        status = message
+        t.onReceive = { [weak self] text in
+            Task { @MainActor in
+                guard let self, self.sessionID == id else { return }
+                self.handleIncoming(text)
+            }
+        }
+        t.onClosed = { [weak self] in
+            Task { @MainActor in
+                self?.failConnect("Соединение с адаптером потеряно. Подключитесь снова.", id: id)
+            }
+        }
+        return id
+    }
+
+    private func startSession(name: String, id: UUID) {
+        guard sessionID == id, transport != nil else { return }
         connectedAdapterName = name
-        status = "Инициализация адаптера…"
-        Task {
+        status = "Адаптер найден. Проверяем ответ автомобиля…"
+        sessionTask = Task { [weak self] in
+            guard let self else { return }
             do {
-                try await initialize()
-                isConnected = true
-                isConnecting = false
-                status = "Подключено: \(name)"
+                try await Self.$commandSession.withValue(id) { try await self.initialize() }
+                guard self.sessionID == id, !Task.isCancelled else { return }
+                self.isConnected = true
+                self.isConnecting = false
+                self.status = "Подключено: \(name)"
             } catch {
-                failConnect(error.localizedDescription)
+                self.failConnect(error.localizedDescription, id: id)
             }
         }
     }
 
-    private func failConnect(_ message: String) {
-        let t = transport
-        transport = nil
-        t?.close()
-        isConnecting = false
-        isConnected = false
+    private func failConnect(_ message: String, id: UUID) {
+        guard sessionID == id else { return }
+        disconnect()
         status = message
         addLog("✗ \(message)")
     }
 
     func disconnect() {
+        sessionID = UUID()
+        sessionTask?.cancel()
+        sessionTask = nil
         stopLive()
+        ble.stopScan()
         let t = transport
         transport = nil
+        t?.onReceive = nil
+        t?.onClosed = nil
         t?.close()
         finish(.failure(OBDError.notConnected))
+        buffer = ""
         isConnected = false
         isConnecting = false
+        linkKind = nil
+        isCAN = false
         protocolName = ""
         connectedAdapterName = ""
+        vin = ""
+        liveValues = [:]
+        liveSamples = []
+        supportedOBDPIDs = []
+        unsupported = []
+        freezeFrame = []
+        codes = []
+        milOn = false
+        reportedCount = 0
+        hasScanned = false
+        lastError = nil
+        infoMessage = nil
         status = "Не подключено"
-    }
-
-    private func handleClosed() {
-        guard transport != nil else { return }
-        stopLive()
-        transport = nil
-        finish(.failure(OBDError.notConnected))
-        isConnected = false
-        isConnecting = false
-        status = "Соединение с адаптером потеряно"
     }
 
     // MARK: Обмен командами
@@ -608,25 +744,39 @@ final class OBDService: ObservableObject {
     }
 
     private func command(_ cmd: String, timeout: Double = 5) async throws -> String {
-        guard let transport else { throw OBDError.notConnected }
+        try Task.checkCancellation()
+        guard let transport, Self.commandSession == sessionID else { throw OBDError.notConnected }
+        guard waiter == nil else { throw OBDError.message("Предыдущая команда ещё выполняется.") }
+        let id = sessionID
         buffer = ""
-        return try await withCheckedThrowingContinuation { cont in
+        let response: String = try await withCheckedThrowingContinuation { cont in
             waiter = cont
             addLog("→ \(cmd)")
-            transport.send(cmd + "\r")
             timeoutTask?.cancel()
             timeoutTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                if Task.isCancelled { return }
-                self?.finish(.failure(OBDError.timeout))
+                guard !Task.isCancelled, let self, self.sessionID == id else { return }
+                // Без завершающего prompt поздний ответ нельзя сопоставить с новой командой.
+                self.finish(.failure(OBDError.timeout))
+                self.failConnect("Адаптер не завершил обмен. Подключитесь снова.", id: id)
             }
+            transport.send(cmd + "\r")
         }
+        try Task.checkCancellation()
+        guard sessionID == id else { throw OBDError.notConnected }
+        return response
     }
 
     private func handleIncoming(_ text: String) {
+        guard waiter != nil else { return }
         buffer += text
-        if buffer.contains(">") {
-            let resp = buffer.replacingOccurrences(of: ">", with: "")
+        if buffer.count > 65536 {
+            failConnect("Получен слишком длинный ответ адаптера. Подключитесь снова.", id: sessionID)
+            return
+        }
+        if let prompt = buffer.firstIndex(of: ">") {
+            let resp = String(buffer[..<prompt])
+            buffer = ""
             let oneLine = resp.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
             addLog("← \(oneLine.trimmingCharacters(in: .whitespaces))")
             finish(.success(resp))
@@ -645,10 +795,15 @@ final class OBDService: ObservableObject {
     }
 
     private func exclusive<T>(_ body: () async throws -> T) async throws -> T {
+        let id = sessionID
         while busy { try await Task.sleep(nanoseconds: 50_000_000) }
+        try Task.checkCancellation()
+        guard isConnected, sessionID == id else { throw OBDError.notConnected }
         busy = true
         defer { busy = false }
-        return try await body()
+        let result = try await Self.$commandSession.withValue(id) { try await body() }
+        guard sessionID == id else { throw OBDError.notConnected }
+        return result
     }
 
     // MARK: Разбор ответов
@@ -660,11 +815,13 @@ final class OBDService: ObservableObject {
     }
 
     private func bytes(fromHex s: String) -> [UInt8] {
+        guard s.count.isMultiple(of: 2), !s.isEmpty else { return [] }
         var out: [UInt8] = []
         var idx = s.startIndex
         while idx < s.endIndex {
             let next = s.index(idx, offsetBy: 2, limitedBy: s.endIndex) ?? s.endIndex
-            if let b = UInt8(s[idx..<next], radix: 16) { out.append(b) }
+            guard let b = UInt8(s[idx..<next], radix: 16) else { return [] }
+            out.append(b)
             idx = next
         }
         return out
@@ -704,11 +861,16 @@ final class OBDService: ObservableObject {
 
     private func initialize() async throws {
         _ = try await command("ATZ", timeout: 8)
-        for c in ["ATE0", "ATL0", "ATS0", "ATH0", "ATAT1"] { _ = try await command(c) }
-        _ = try await command("ATSP0")
+        for c in ["ATE0", "ATL0", "ATS0", "ATH0", "ATSP0"] {
+            let response = try await command(c)
+            guard response.uppercased().components(separatedBy: .whitespacesAndNewlines).contains("OK") else {
+                throw OBDError.message("Адаптер не подтвердил команду \(c). Проверьте совместимость ELM327.")
+            }
+        }
+        _ = try await command("ATAT1")
 
         let r = try await command("0100", timeout: 20)
-        if payloads(from: r).isEmpty {
+        if !payloads(from: r).contains(where: { $0.count >= 6 && $0[0] == 0x41 && $0[1] == 0x00 }) {
             throw OBDError.message("Адаптер подключён, но автомобиль не отвечает. Включите зажигание (двигатель можно не заводить) и попробуйте снова.")
         }
 
@@ -722,7 +884,11 @@ final class OBDService: ObservableObject {
             protocolName = dp.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
                 .replacingOccurrences(of: "AUTO, ", with: "").trimmingCharacters(in: .whitespaces)
         }
-        if let v = try? await readVIN() { vin = v }
+        if let v = try? await readVIN() {
+            try Task.checkCancellation()
+            guard Self.commandSession == sessionID else { throw OBDError.notConnected }
+            vin = v
+        }
     }
 
     private func readVIN() async throws -> String {
@@ -740,8 +906,12 @@ final class OBDService: ObservableObject {
 
     private func readCodes(mode: UInt8, timeout: Double = 8) async throws -> [String] {
         let raw = try await command(String(format: "%02X", mode), timeout: timeout)
+        let responses = payloads(from: raw).filter { $0.first == mode + 0x40 }
+        guard !responses.isEmpty else {
+            throw OBDError.message("Нет подтверждённого ответа на запрос \(String(format: "%02X", mode)).")
+        }
         var result: [String] = []
-        for p in payloads(from: raw) where p.first == mode + 0x40 {
+        for p in responses {
             var data = Array(p.dropFirst())
             if isCAN, !data.isEmpty { data.removeFirst() } // байт «количество ошибок»
             var i = 0
@@ -766,6 +936,9 @@ final class OBDService: ObservableObject {
         do {
             try await exclusive {
                 let mil = try await command("0101", timeout: 6)
+                guard payloads(from: mil).contains(where: { $0.count >= 6 && $0[0] == 0x41 && $0[1] == 0x01 }) else {
+                    throw OBDError.message("ЭБУ не подтвердил статус Check Engine.")
+                }
                 var on = false
                 var cnt = 0
                 for p in payloads(from: mil) where p.count >= 3 && p[0] == 0x41 && p[1] == 0x01 {
@@ -777,8 +950,14 @@ final class OBDService: ObservableObject {
 
                 var found: [DTC] = []
                 for c in try await readCodes(mode: 0x03) { found.append(DTC(code: c, kind: .stored)) }
-                for c in (try? await readCodes(mode: 0x07)) ?? [] { found.append(DTC(code: c, kind: .pending)) }
-                for c in (try? await readCodes(mode: 0x0A)) ?? [] { found.append(DTC(code: c, kind: .permanent)) }
+                let pending = try? await readCodes(mode: 0x07)
+                let permanent = try? await readCodes(mode: 0x0A)
+                guard Self.commandSession == sessionID else { throw OBDError.notConnected }
+                for c in pending ?? [] { found.append(DTC(code: c, kind: .pending)) }
+                for c in permanent ?? [] { found.append(DTC(code: c, kind: .permanent)) }
+                if pending == nil || permanent == nil {
+                    infoMessage = "Часть режимов DTC не подтверждена ЭБУ. Результат ограничен полученными ответами."
+                }
                 codes = found
                 hasScanned = true
                 let record = DiagnosticScanRecord(
@@ -824,7 +1003,7 @@ final class OBDService: ObservableObject {
     // MARK: Живые данные
 
     func startLive() {
-        guard isConnected, !liveRunning else { return }
+        guard isConnected, !liveRunning, !isWorking else { return }
         liveRunning = true
         unsupported = []
         liveTask = Task { [weak self] in
@@ -990,7 +1169,9 @@ final class OBDService: ObservableObject {
         var s = "Отчёт OBD-II диагностики\n\(f.string(from: Date()))\n"
         if !vin.isEmpty { s += "VIN: \(vin)\n" }
         s += "Check Engine: \(milOn ? "включена" : "выключена")\n\n"
-        if codes.isEmpty { s += "Ошибок не найдено.\n" }
+        if !hasScanned { s += "Сканирование не выполнено.\n" }
+        else if codes.isEmpty { s += "В полученных ответах коды не найдены.\n" }
+        if let infoMessage { s += infoMessage + "\n" }
         for c in codes {
             let i = c.info
             s += "• \(c.code) (\(c.kind.title)) — \(i.title)\n"
@@ -1240,7 +1421,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         switch self {
         case .connect: return "Гараж"
         case .errors: return "Диагностика"
-        case .live: return "Гонка"
+        case .live: return "Датчики"
         case .service: return "Сервис"
         case .garage: return "Авто"
         }
@@ -1258,6 +1439,16 @@ enum AppTab: String, CaseIterable, Identifiable {
 
 struct RootView: View {
     @State private var tab: AppTab = .connect
+
+    init() {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if let index = args.firstIndex(of: "--screenshot-tab"), args.indices.contains(index + 1),
+           let selected = AppTab(rawValue: args[index + 1]) {
+            _tab = State(initialValue: selected)
+        }
+        #endif
+    }
 
     var body: some View {
         Group {
@@ -1504,9 +1695,24 @@ struct VehicleShowcase: View {
 struct ConnectView: View {
     @Binding var selectedTab: AppTab
     @EnvironmentObject var obd: OBDService
-    @State private var kind: LinkKind = .ble
-    @State private var host = "192.168.0.10"
-    @State private var port = "35000"
+    @AppStorage("obdscanner.wifi.host") private var host = "192.168.0.10"
+    @AppStorage("obdscanner.wifi.port") private var port = "35000"
+    @State private var showWiFi = false
+    @State private var showBluetooth = false
+
+    init(selectedTab: Binding<AppTab>) {
+        _selectedTab = selectedTab
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        _showWiFi = State(initialValue: args.contains("--screenshot-wifi"))
+        _showBluetooth = State(initialValue: args.contains("--screenshot-ble"))
+        #endif
+    }
+
+    private var validWiFi: Bool {
+        let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !address.isEmpty && !address.contains(where: { $0.isWhitespace }) && (UInt16(port) ?? 0) > 0
+    }
 
     private var statusColor: Color {
         obd.isConnected ? Theme.ok : (obd.isConnecting ? Theme.accent : Theme.text2)
@@ -1523,17 +1729,11 @@ struct ConnectView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         hero
+                        connectionPanel
                         if obd.isConnected && obd.vin.count == 17 { VehicleShowcase(vin: obd.vin) }
                         dashboardPanel
                         diagnosticLaunch
                         quickActions
-                        // Оба способа подключения доступны одновременно:
-                        // Bluetooth LE для BLE-адаптеров и Wi-Fi для сетевых ELM327.
-                        BLEListView(ble: obd.ble)
-                        wifiCard
-                        if hasProblem { problemCard }
-                        if obd.isConnected { infoCard }
-                        hintCard
                         logCard
                     }
                     .padding(.horizontal, 18)
@@ -1590,7 +1790,7 @@ struct ConnectView: View {
                         .padding(12)
                 }
             }
-            .frame(height: 190)
+            .frame(height: 110)
             .clipShape(RoundedRectangle(cornerRadius: 18))
             .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
         }
@@ -1633,7 +1833,7 @@ struct ConnectView: View {
                 .foregroundStyle(Theme.text2).lineLimit(1).minimumScaleFactor(0.7)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(value).font(.system(size: 27, weight: .black).italic())
-                    .foregroundStyle(.white).contentTransition(.numericText())
+                    .foregroundStyle(.white)
                     .minimumScaleFactor(0.6).lineLimit(1)
                 Text(unit).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text2)
             }
@@ -1692,47 +1892,83 @@ struct ConnectView: View {
         .buttonStyle(.plain)
     }
 
-    private var kindPicker: some View {
-        HStack(spacing: 4) {
-            ForEach(LinkKind.allCases) { k in
-                Button {
-                    withAnimation(.easeOut(duration: 0.2)) { kind = k }
-                } label: {
-                    Text(k.rawValue)
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .foregroundStyle(kind == k ? Color.white : Theme.text2)
-                        .background(kind == k ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.clear), in: Capsule())
+    private var connectionPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Подключение OBD-II", subtitle: "Вставьте адаптер и включите зажигание.")
+            if obd.isConnecting {
+                HStack(spacing: 10) {
+                    ProgressView().tint(Theme.accent)
+                    Text(obd.status).font(.subheadline).foregroundStyle(.white)
                 }
+                Button("Отменить подключение", role: .cancel) { obd.disconnect() }
+                    .buttonStyle(GhostButtonStyle())
+            } else if obd.isConnected {
+                Label(obd.status, systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ok)
+                if let kind = obd.linkKind { InfoRow(title: "Тип связи", value: kind.rawValue) }
+                infoCard
+            } else {
+                HStack(spacing: 10) {
+                    methodButton("Bluetooth LE", detail: "vLinker / ELM327", icon: "dot.radiowaves.left.and.right", active: showBluetooth) {
+                        showBluetooth.toggle()
+                        showWiFi = false
+                    }
+                    methodButton("Wi-Fi", detail: "IP и TCP-порт", icon: "wifi", active: showWiFi) {
+                        showWiFi.toggle()
+                        showBluetooth = false
+                        obd.ble.stopScan()
+                    }
+                }
+                if showBluetooth { BLEListView(ble: obd.ble) }
+                if showWiFi { wifiCard }
+                if hasProblem { problemCard }
             }
         }
-        .padding(4)
-        .background(Theme.card, in: Capsule())
-        .overlay(Capsule().stroke(Theme.stroke, lineWidth: 1))
+        .card()
+    }
+
+    private func methodButton(_ title: String, detail: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: icon).font(.system(size: 24, weight: .semibold)).foregroundStyle(Theme.accent)
+                Text(title).font(.subheadline.weight(.bold)).foregroundStyle(.white)
+                Text(detail).font(.caption2).foregroundStyle(Theme.text2)
+            }
+            .frame(maxWidth: .infinity, minHeight: 82, alignment: .leading)
+            .padding(12)
+            .background(Color.white.opacity(active ? 0.11 : 0.05), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(active ? Theme.accent : Theme.stroke, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     private var wifiCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "Wi-Fi OBD-II", subtitle: "Подключите iPhone к Wi-Fi сети адаптера, затем укажите его IP и TCP-порт. Bluetooth и Wi-Fi доступны независимо.")
-            TextField("Адрес", text: $host)
-                .keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
+            SectionHeader(title: "Wi-Fi OBD-II", subtitle: "В настройках iPhone выберите Wi-Fi сеть адаптера. Введите адрес и порт из инструкции к адаптеру.")
+            Text("IP-адрес / хост").font(.caption).foregroundStyle(Theme.text2)
+            TextField("192.168.0.10", text: $host)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .keyboardType(.URL)
                 .padding(12).background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
                 .foregroundStyle(.white)
-            TextField("TCP-порт", text: $port)
+            Text("TCP-порт").font(.caption).foregroundStyle(Theme.text2)
+            TextField("35000", text: $port)
                 .keyboardType(.numberPad)
                 .padding(12).background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
                 .foregroundStyle(.white)
+            if !validWiFi {
+                Text("Введите адрес и порт от 1 до 65535.").font(.caption).foregroundStyle(Theme.warn)
+            }
             Button {
-                obd.connectWiFi(host: host, port: UInt16(port) ?? 35000)
+                guard validWiFi, let number = UInt16(port) else { return }
+                obd.connectWiFi(host: host, port: number)
             } label: {
                 Label("Подключить Wi-Fi адаптер", systemImage: "wifi")
             }
             .buttonStyle(GlowButtonStyle())
-            .opacity(obd.isConnecting ? 0.5 : 1)
-            .disabled(obd.isConnecting)
+            .opacity(validWiFi && !obd.isWorking ? 1 : 0.5)
+            .disabled(!validWiFi || obd.isConnecting || obd.isWorking)
         }
-        .card()
     }
 
     private var problemCard: some View {
@@ -1750,19 +1986,6 @@ struct ConnectView: View {
                 Label("Отключиться", systemImage: "xmark.circle")
             }
             .buttonStyle(GhostButtonStyle(color: Theme.bad))
-        }
-        .card()
-    }
-
-    private var hintCard: some View {
-        Label {
-            Text(kind == .ble
-                 ? "Вставьте адаптер в разъём OBD-II под рулём, включите зажигание и нажмите «Искать». Нужен адаптер Bluetooth LE (4.0+): обычные Bluetooth ELM327 iPhone не видит."
-                 : "Подключите iPhone к Wi-Fi сети адаптера (например, WIFI_OBDII) и включите зажигание.")
-                .font(.footnote)
-                .foregroundStyle(Theme.text2)
-        } icon: {
-            Image(systemName: "info.circle").foregroundStyle(Theme.accent)
         }
         .card()
     }
@@ -1794,15 +2017,18 @@ struct BLEListView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             SectionHeader(title: "Bluetooth LE / vLinker MS", subtitle: ble.btMessage)
+            Text("Включите Bluetooth. Для vLinker MS используйте режим BT+BLE; подключение выполняется здесь, а не в списке Bluetooth iPhone.")
+                .font(.caption).foregroundStyle(Theme.text2)
             Button {
-                ble.startScan()
+                if ble.isScanning { ble.stopScan() } else { ble.startScan() }
             } label: {
                 HStack(spacing: 10) {
                     if ble.isScanning { ProgressView().tint(.white) } else { Image(systemName: "magnifyingglass") }
-                    Text(ble.isScanning ? "Идёт поиск…" : "Искать адаптеры")
+                    Text(ble.isScanning ? "Остановить поиск" : "Искать адаптеры")
                 }
             }
             .buttonStyle(GlowButtonStyle())
+            .disabled(obd.isConnecting || obd.isConnected || obd.isWorking)
 
             ForEach(ble.devices) { d in
                 Button {
@@ -1828,10 +2054,10 @@ struct BLEListView: View {
                     .padding(10)
                     .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
                 }
-                .disabled(obd.isConnecting)
+                .disabled(obd.isConnecting || obd.isConnected || obd.isWorking)
             }
         }
-        .card()
+        .onDisappear { ble.stopScan() }
     }
 }
 
@@ -2268,10 +2494,10 @@ struct DiagnosticsView: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text(!obd.hasScanned ? "Готов к диагностике"
-                     : (obd.codes.isEmpty ? "Ошибок не найдено" : "Найдено ошибок: \(obd.codes.count)"))
+                     : (obd.codes.isEmpty ? "Коды не найдены в ответах" : "Найдено ошибок: \(obd.codes.count)"))
                     .font(.headline).foregroundStyle(.white)
                 Text(!obd.hasScanned ? "Подключитесь к адаптеру и нажмите «Считать ошибки»"
-                     : (worst?.title ?? "Всё в порядке"))
+                     : (worst?.title ?? "Результат только по проверенным режимам OBD-II"))
                     .font(.footnote).foregroundStyle(Theme.text2)
                 if obd.hasScanned {
                     Pill(text: obd.milOn ? "Check Engine горит" : "Check Engine не горит",
@@ -2298,7 +2524,7 @@ struct DiagnosticsView: View {
             .opacity(canScan ? 1 : 0.5)
             .disabled(!canScan)
             if !obd.isConnected {
-                Text("Сначала подключитесь к адаптеру на вкладке «Подключение»")
+                Text("Сначала подключитесь к адаптеру на вкладке «Гараж»")
                     .font(.footnote).foregroundStyle(Theme.text2)
             }
         }
@@ -2353,7 +2579,7 @@ struct DiagnosticsView: View {
             }
             .buttonStyle(GhostButtonStyle(color: Theme.bad))
             .opacity(obd.isWorking ? 0.5 : 1)
-            .disabled(obd.isWorking)
+            .disabled(obd.isWorking || !obd.isConnected)
         }
     }
 }
@@ -2765,9 +2991,13 @@ extension OBDService {
         }
         stopLive()
         return try await exclusive { () async throws -> T in
-            _ = try await command("ATSH\(request)")
-            _ = try await command("ATCRA\(response)")
             do {
+                for setup in ["ATSH\(request)", "ATCRA\(response)"] {
+                    let raw = try await command(setup)
+                    guard raw.uppercased().components(separatedBy: .whitespacesAndNewlines).contains("OK") else {
+                        throw OBDError.message("Адаптер не подтвердил адресацию ECU.")
+                    }
+                }
                 let result = try await body()
                 await restoreOBDHeaders()
                 return result
@@ -2795,7 +3025,7 @@ extension OBDService {
                 throw OBDError.message("Блок не ответил. Проверьте адрес блока, зажигание и поддержку UDS.")
             }
             if p[0] == 0x7F, p.count >= 3 {
-                if (p[2] == 0x78 || p[2] == 0x21) && attempts < 4 {
+                if [UInt8(0x22), 0x23, 0x3E].contains(req[0]), p[2] == 0x21 && attempts < 4 {
                     attempts += 1
                     try await Task.sleep(nanoseconds: 400_000_000)
                     continue
@@ -5966,7 +6196,7 @@ struct GarageView: View {
                     .navigationTitle(vehicle.nickname.isEmpty ? "Автомобиль" : vehicle.nickname)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
+                        ToolbarItem(placement: .navigationBarTrailing) {
                             Button("Готово") { selectedVehicle = nil }
                                 .foregroundStyle(Theme.accent)
                         }
@@ -6033,7 +6263,7 @@ struct AddGarageVehicleView: View {
                 .padding(22)
             }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Отмена") { dismiss() }.foregroundStyle(Theme.accent)
                 }
             }
