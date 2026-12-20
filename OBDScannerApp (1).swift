@@ -1460,9 +1460,11 @@ struct RootView: View {
             case .garage: GarageView()
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             FloatingTabBar(selection: $tab)
         }
+        .background { AppBackground() }
     }
 }
 
@@ -1481,11 +1483,16 @@ struct FloatingTabBar: View {
                         Image(systemName: t.icon)
                             .font(.system(size: 18, weight: .semibold))
                             .symbolRenderingMode(.hierarchical)
-                        Text(t.title).font(.system(size: 10, weight: .semibold))
+                        Text(t.title)
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .allowsTightening(true)
                     }
                     .foregroundStyle(selection == t ? Color.white : Theme.text2)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
+                    .frame(minHeight: 44)
                     .background {
                         if selection == t {
                             Capsule().fill(Theme.gradient).matchedGeometryEffect(id: "pill", in: ns)
@@ -1499,8 +1506,8 @@ struct FloatingTabBar: View {
         .overlay(Capsule().stroke(LinearGradient(colors: [Theme.accent.opacity(0.34), Color.white.opacity(0.08), Theme.accent2.opacity(0.28)], startPoint: .leading, endPoint: .trailing), lineWidth: 1))
         .shadow(color: Theme.accent.opacity(0.08), radius: 18, y: 0)
         .shadow(color: .black.opacity(0.5), radius: 18, y: 9)
-        .padding(.horizontal, 17)
-        .padding(.bottom, 7)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 5)
     }
 }
 
@@ -1737,7 +1744,7 @@ struct ConnectView: View {
                         logCard
                     }
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 120)
+                    .padding(.bottom, 18)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -1751,6 +1758,8 @@ struct ConnectView: View {
                     Text("МОЙ ГАРАЖ")
                         .font(.system(size: 31, weight: .black).italic())
                         .tracking(-0.7)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .foregroundStyle(.white)
                     Text(obd.isConnected ? "Автомобиль подключён" : "Автомобиль не подключён")
                         .font(.system(size: 15, weight: .medium))
@@ -1764,7 +1773,7 @@ struct ConnectView: View {
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "car.side.fill")
-                    .font(.system(size: 64, weight: .light))
+                    .font(.system(size: 44, weight: .light))
                     .foregroundStyle(.white.opacity(0.88))
                     .shadow(color: Theme.accent.opacity(0.65), radius: 18)
             }
@@ -2394,7 +2403,7 @@ struct DiagnosticsView: View {
                         historySection
                     }
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 120)
+                    .padding(.bottom, 18)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -2777,13 +2786,10 @@ struct LiveDataView: View {
                             }
                         }
 
-                        HStack(spacing: 12) {
-                            ForEach(LivePID.all.filter { big.contains($0.pid) }) { p in
-                                let v = obd.liveValues[p.pid]
-                                RingGauge(value: p.norm(v), title: p.name, valueText: p.text(v), unit: p.unit,
-                                          color: p.pid == 0x0C ? Theme.accent : Theme.accent2)
-                                    .frame(maxWidth: .infinity)
-                            }
+                        ViewThatFits(in: .horizontal) {
+                            gauges(size: 160)
+                            gauges(size: 140)
+                            gauges(size: 116)
                         }
                         .card()
 
@@ -2811,12 +2817,24 @@ struct LiveDataView: View {
                         liveChart
                     }
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 120)
+                    .padding(.bottom, 18)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
             .onDisappear { obd.stopLive() }
         }
+    }
+
+    private func gauges(size: CGFloat) -> some View {
+        HStack(spacing: 12) {
+            ForEach(LivePID.all.filter { big.contains($0.pid) }) { p in
+                let v = obd.liveValues[p.pid]
+                RingGauge(value: p.norm(v), title: p.name, valueText: p.text(v), unit: p.unit,
+                          color: p.pid == 0x0C ? Theme.accent : Theme.accent2, size: size)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var liveChart: some View {
@@ -4338,7 +4356,7 @@ struct ServiceHomeView: View {
                         }
                     }
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 120)
+                    .padding(.bottom, 18)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -6157,7 +6175,7 @@ struct GarageView: View {
                             .font(.caption2).foregroundStyle(Theme.text2)
                     }
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 120)
+                    .padding(.bottom, 18)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
