@@ -39,7 +39,13 @@ public enum ReferenceGenerationIndex {
         .init(brand: "Chrysler", model: "Pacifica", code: "Серия MY2017", firstReferenceYear: 2017, lastReferenceYear: 2017, source: "https://www.prnewswire.com/news-releases/all-new-gasoline-powered-2017-chrysler-pacifica-offers-unsurpassed-fuel-economy-greener-ownership-experience-300232571.html"),
         .init(brand: "Jeep", model: "Avenger", code: "Серия Avenger", firstReferenceYear: 2023, lastReferenceYear: 2023, source: "https://www.media.stellantis.com/pl-pl/jeep/press/nowy-jeep-avenger-jest-odbiciem-wartosci-marki-takich-jak-wolnosc-przygoda-autentycznosc-i-pasja"),
         .init(brand: "Peugeot", model: "208", code: "Серия 2019", firstReferenceYear: 2019, lastReferenceYear: 2019, source: "https://www.media.stellantis.com/uk-en/peugeot/press/all-new-peugeot-208-and-e-208-prices-and-specifications-announced"),
-        .init(brand: "Citroën", model: "C3", code: "Рестайлинг 2020", firstReferenceYear: 2020, lastReferenceYear: 2020, source: "https://www.media.stellantis.com/em-en/citroen/press/new-citroen-c3-ever-more-personality-and-comfort")
+        .init(brand: "Citroën", model: "C3", code: "Рестайлинг 2020", firstReferenceYear: 2020, lastReferenceYear: 2020, source: "https://www.media.stellantis.com/em-en/citroen/press/new-citroen-c3-ever-more-personality-and-comfort"),
+        .init(brand: "Alfa Romeo", model: "Stelvio", code: "First Edition", firstReferenceYear: 2017, lastReferenceYear: 2017, source: "https://www.media.stellantis.com/em-en/alfa-romeo/press/orders-open-for-alfa-romeo-stelvio-first-edition"),
+        .init(brand: "Abarth", model: "124 Spider", code: "Серия 2016", firstReferenceYear: 2016, lastReferenceYear: 2016, source: "https://www.media.stellantis.com/em-en/abarth/press/abarth-at-the-2016-geneva-international-motor-show"),
+        .init(brand: "Fiat / Fiat Professional", model: "Panda", code: "Hybrid Launch Edition", firstReferenceYear: 2020, lastReferenceYear: 2020, source: "https://www.media.stellantis.com/em-en/fiat/press/fiat-500-and-fiat-panda-hybrid-the-hybrid-according-to-fiat"),
+        .init(brand: "Jeep", model: "Renegade", code: "Франция 2014", firstReferenceYear: 2014, lastReferenceYear: 2014, source: "https://www.media.stellantis.com/uploads/fr/FR/2014/JEEP/COMMUNIQUES/140805_J_CP7_Gamme_et_Tarifs_Renegade.pdf#page=4"),
+        .init(brand: "Peugeot", model: "3008", code: "Великобритания 2023", firstReferenceYear: 2023, lastReferenceYear: 2023, source: "https://www.media.stellantis.com/uploads/uk/model-pricelist/peugeot3008pricespecapr23-6455a65377d74.pdf#page=11"),
+        .init(brand: "Citroën", model: "C5 Aircross", code: "Великобритания 2022", firstReferenceYear: 2022, lastReferenceYear: 2022, source: "https://www.media.stellantis.com/uploads/uk/model-pricelist/citroencarpricelistaug22-63049d5352060.pdf#page=34")
     ]
 
     public static func generations(brand: String, model: String) -> [ReferenceGeneration] {

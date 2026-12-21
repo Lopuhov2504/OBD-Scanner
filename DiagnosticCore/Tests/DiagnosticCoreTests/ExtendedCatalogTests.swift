@@ -26,8 +26,10 @@ final class ExtendedCatalogTests: XCTestCase {
 
     func testExpandedManufacturerReferences() {
         let summary = VehicleCatalogCoverageSummary.current
-        XCTAssertGreaterThanOrEqual(summary.generationCount, 21)
-        XCTAssertGreaterThanOrEqual(summary.powertrainCount, 29)
+        XCTAssertGreaterThanOrEqual(summary.generationCount, 27)
+        XCTAssertGreaterThanOrEqual(summary.powertrainCount, 41)
+        XCTAssertGreaterThanOrEqual(summary.modelsWithGenerations, 24)
+        XCTAssertGreaterThanOrEqual(summary.modelsWithPowertrains, 23)
         XCTAssertEqual(Set(ReferenceGenerationIndex.entries.map(\.id)).count, summary.generationCount)
         for ref in DocumentedECUIndex.entries {
             XCTAssertTrue(ReferenceVehicleIndex.models(for: ref.brand).contains { $0.model == ref.model })

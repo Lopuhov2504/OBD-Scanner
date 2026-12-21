@@ -71,9 +71,30 @@ final class StandardECUDiscoveryTests: XCTestCase {
                 commands.append(cmd)
                 return cmd == "ATDPN" ? "4" : "410080000000\r410040000000"
             }, invalidate: { XCTFail("Unexpected invalidation") })
-        XCTAssertEqual(commands, ["ATDPN","0100"])
+        XCTAssertEqual(commands, ["ATDPN","0100","ATDPN"])
         XCTAssertEqual(report.headerlessReplyCount, 2)
         XCTAssertTrue(report.responders.isEmpty)
+    }
+
+    func testLegacyDriftAndUnreadableFinalProtocolDiscardScan() async throws {
+        for end in ["5", "?", "NO DATA"] {
+            let id = UUID()
+            let initial = StandardOBDSessionEvidence(sessionID: id, observation: try ELMProtocolObservation(reply: "4"))
+            var invalidated = false
+            var commands = [String]()
+            do {
+                _ = try await StandardECUDiscovery.run(initial: initial, sessionID: id,
+                    sessionIsCurrent: { true }, send: { command in
+                        commands.append(command)
+                        if command == "0100" { return "410080000000" }
+                        return commands.count == 1 ? "4" : end
+                    }, invalidate: { invalidated = true })
+                XCTFail("Unverified final protocol")
+            } catch {
+                XCTAssertTrue(invalidated)
+                XCTAssertEqual(commands, ["ATDPN","0100","ATDPN"])
+            }
+        }
     }
 
     func testReplacementSessionNeverInvalidated() async throws {

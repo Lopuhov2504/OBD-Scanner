@@ -118,6 +118,16 @@ public enum StandardECUDiscovery {
             let raw = try await checked("0100")
             progress(.validating)
             let rows = try LegacyOBDExchange.decode(body: raw, pid: 0, observation: observation)
+            // Headerless K-line replies carry no evidence of the selected protocol.
+            do {
+                let after = try ELMProtocolObservation(reply: await checked("ATDPN"))
+                guard initial.isCurrent(sessionID, observation: after) else {
+                    throw StandardECUDiscoveryError.sessionChanged
+                }
+            } catch {
+                if sessionIsCurrent() { invalidate() }
+                throw error
+            }
             return .init(protocolCode: observation.selectedProtocol.rawValue,
                 responders: [], headerlessReplyCount: rows.count)
         }
