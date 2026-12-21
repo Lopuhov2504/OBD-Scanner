@@ -39,3 +39,9 @@ These are software foundations; real factory identification requires independent
 - 4.17 actual standard scan phase events and indeterminate progress UI (not invented percentages).
 - 4.18 one bounded retry with 250 ms delay for explicit NO DATA only, including optional command echo. No retry on malformed data or transport timeout. This is a functional broadcast retry, not a targeted retry of unverified factory blocks.
 CI and physical acceptance remain pending for this increment.
+
+## 4.19–4.22 increments
+- 4.19 explicit local history, bounded to 20 results, versioned storage, validation and deletion. Historical reports are not session evidence.
+- 4.20 expanded scope and history labels in exported text, with catalog coverage and limitations.
+- 4.21 compatibility assessment of observed standard exchange; no adapter family is automatically trusted for factory discovery.
+- 4.22 integrated regression tests and physical acceptance checklist. Existing push CI builds and verifies unsigned IPA; simulator remains disabled. No physical tests or completed CI claimed by this commit.
