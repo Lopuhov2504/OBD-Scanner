@@ -31,6 +31,8 @@ struct ProfessionalWorkspaceView: View {
     @AppStorage("pro.vehicle.generation") private var generation = ""
     @AppStorage("pro.vehicle.year") private var year = ""
     @State private var brandSearch = ""
+    @State private var adapterInspection = ""
+    @State private var adapterInspectionRunning = false
     @State private var showBrandSelector = false
 
     private var filteredBrands: [String] {
@@ -186,6 +188,29 @@ struct ProfessionalWorkspaceView: View {
             Label(obd.isConnected ? "Адаптер подключён" : "Нет соединения с адаптером",
                   systemImage: obd.isConnected ? "checkmark.circle.fill" : "antenna.radiowaves.left.and.right")
                 .foregroundStyle(obd.isConnected ? Theme.ok : Theme.text2)
+            Button {
+                adapterInspectionRunning = true
+                adapterInspection = ""
+                Task {
+                    do {
+                        adapterInspection = try await obd.inspectProfessionalAdapter()
+                    } catch {
+                        adapterInspection = "Проверка не выполнена: \\(error.localizedDescription)"
+                    }
+                    adapterInspectionRunning = false
+                }
+            } label: {
+                Label(adapterInspectionRunning ? "Проверка адаптера…" : "Проверить адаптер (только чтение)",
+                      systemImage: "checkmark.shield")
+            }
+            .buttonStyle(.bordered)
+            .disabled(!obd.isConnected || adapterInspectionRunning)
+            if !adapterInspection.isEmpty {
+                Text(adapterInspection)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Theme.text2)
+                    .textSelection(.enabled)
+            }
             Text("Подключение BLE / Wi-Fi и стандартная OBD-II диагностика доступны на вкладке «Авто» после возврата.")
                 .font(.caption)
                 .foregroundStyle(Theme.text2)
