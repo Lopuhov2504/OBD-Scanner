@@ -814,11 +814,11 @@ final class OBDService: ObservableObject {
             let protocolCode = try await command("ATDPN", timeout: 5)
             let protocolDescription = try await command("ATDP", timeout: 5)
             func singleLine(_ raw: String) -> String {
-                raw.replacingOccurrences(of: "\\r", with: " ")
-                    .replacingOccurrences(of: "\\n", with: " ")
+                raw.replacingOccurrences(of: "\r", with: " ")
+                    .replacingOccurrences(of: "\n", with: " ")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            return "Адаптер: \\(singleLine(identity))\\nПротокол: \\(singleLine(protocolDescription))\\nКод протокола: \\(singleLine(protocolCode))\\nРасширенная диагностика: не подтверждена"
+            return "Адаптер: \(singleLine(identity))\nПротокол: \(singleLine(protocolDescription))\nКод протокола: \(singleLine(protocolCode))\nРасширенная диагностика: не подтверждена"
         }
     }
 
