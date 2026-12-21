@@ -101,7 +101,13 @@ public enum StandardECUDiscovery {
             for command in ["ATS1", "ATH1"] {
                 try ELMConfigurationPlan.validateAcknowledgement(await checked(command), command: command)
             }
-            let raw = try await checked("0100")
+            let first = try await checked("0100")
+            // Retry only an explicit adapter NO DATA prompt, once. Never retry
+            // malformed frames, a lost session, or transport timeouts.
+            let raw: String
+            if first.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "NO DATA" {
+                raw = try await checked("0100")
+            } else { raw = first }
             // Restore the exact application's normal headerless format before
             // parsing or exposing results. Never leave standard polling in ATH1.
             for command in ["ATH0", "ATS0"] {
