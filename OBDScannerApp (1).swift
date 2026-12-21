@@ -600,6 +600,7 @@ final class OBDService: ObservableObject {
     private var sessionTask: Task<Void, Never>?
     @TaskLocal private static var commandSession: UUID?
     private var isCAN = false
+    private var standardOBDEvidence: StandardOBDSessionEvidence?
     private var buffer = ""
     private var waiter: CheckedContinuation<String, Error>?
     private var timeoutTask: Task<Void, Never>?
@@ -720,6 +721,7 @@ final class OBDService: ObservableObject {
         isConnecting = false
         linkKind = nil
         isCAN = false
+        standardOBDEvidence = nil
         protocolName = ""
         connectedAdapterName = ""
         vin = ""
@@ -828,7 +830,9 @@ final class OBDService: ObservableObject {
             let family = observation.family == .unknown ? "Не определено" : observation.family.rawValue
             let width = selected.selectedProtocol.identifierBits.map { "\($0)-bit" } ?? "не подтверждено"
             let selection = selected.automaticallySelected ? "автоматический" : "не отмечен как автоматический"
-            return "Адаптер: \(observation.identity)\nСемейство по ответу: \(family)\nПротокол: \(singleLine(protocolDescription))\nКод протокола: \(selected.selectedProtocol.rawValue)\nВыбор: \(selection)\nCAN-адресация: \(width)\nРасширенная диагностика: не подтверждена"
+            let standardStatus = standardOBDEvidence?.isCurrent(sessionID, observation: selected) == true
+                ? "ответ Mode 01 получен в текущем сеансе" : "не подтверждено"
+            return "Адаптер: \(observation.identity)\nСемейство по ответу: \(family)\nПротокол: \(singleLine(protocolDescription))\nКод протокола: \(selected.selectedProtocol.rawValue)\nСтандартная OBD-II: \(standardStatus)\nВыбор: \(selection)\nCAN-адресация: \(width)\nРасширенная диагностика: не подтверждена"
         }
     }
 
@@ -861,10 +865,10 @@ final class OBDService: ObservableObject {
                 send: { commandText in try await self.command(commandText) },
                 invalidate: { if self.sessionID == id { self.disconnect() } })
 
-            // CAF0 requires explicit ISO-TP framing and verified flow control.
-            // The existing exchange sends unframed UDS; do not transmit it here.
-            // Legacy ISO9141/KWP also requires a separate verified transport.
-            throw OBDError.message("Расширенный обмен требует проверки формата кадров и управления потоком на оборудовании.")
+            // Raw single-frame encoding is implemented in DiagnosticCore.
+            // The production route/capability gate above remains closed pending
+            // hardware verification of framing, padding and receive flow control.
+            throw OBDError.message("Расширенный обмен требует аппаратной проверки управления потоком.")
         }
     }
 
@@ -941,6 +945,12 @@ final class OBDService: ObservableObject {
             .replacingOccurrences(of: " ", with: "").uppercased()
         if num.count == 2, num.hasPrefix("A") { num.removeFirst() }
         isCAN = ["6", "7", "8", "9"].contains(num)
+        if let observed = try? ELMProtocolObservation(reply: dpn) {
+            if LegacyOBDExchange.supports(observed.selectedProtocol) {
+                _ = try LegacyOBDExchange.decode(body: r, pid: 0, observation: observed)
+            }
+            standardOBDEvidence = StandardOBDSessionEvidence(sessionID: sessionID, observation: observed)
+        }
 
         if let dp = try? await command("ATDP") {
             protocolName = dp.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
