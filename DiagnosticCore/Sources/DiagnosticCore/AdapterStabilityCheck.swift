@@ -11,6 +11,7 @@ public enum AdapterStabilityCheck {
         public let replyMilliseconds: [Double]
         public let failure: String?
         public var completed: Int { replyMilliseconds.count }
+        public var passed: Bool { completed == requested && failure == nil }
         public var averageMilliseconds: Double? {
             guard !replyMilliseconds.isEmpty else { return nil }
             return replyMilliseconds.reduce(0,+) / Double(completed)
@@ -33,7 +34,7 @@ public enum AdapterStabilityCheck {
                            pause: () async throws -> Void, invalidate: () -> Void,
                            progress: (Int, Int) -> Void = { _, _ in },
                            send: (String) async throws -> String) async throws -> Report {
-        guard (1...30).contains(count) else { throw Failure.invalidCount }
+        guard (1...300).contains(count) else { throw Failure.invalidCount }
         var times: [Double] = []
         func checkSession() throws {
             try Task.checkCancellation()
@@ -71,7 +72,10 @@ public enum AdapterStabilityCheck {
                 _ = try LegacyOBDExchange.decodeStandardHeaderless(body: raw, pid: 0)
                 times.append((end - start) * 1000)
                 progress(times.count, count)
-                if index + 1 < count { try await pause() }
+                if index + 1 < count {
+                    if (index + 1).isMultiple(of: 30) { try await verifyProtocol() }
+                    try await pause()
+                }
             } catch is CancellationError { throw CancellationError() }
             catch {
                 // A failed probe never causes a retry or more vehicle traffic.

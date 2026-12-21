@@ -880,7 +880,7 @@ final class OBDService: ObservableObject {
     }
 
     /// Bounded user-initiated standard stability check, no automatic replay.
-    func checkAdapterStability(progress: (Int, Int) -> Void) async throws -> String {
+    func checkAdapterStability(count: Int = 10, progress: (Int, Int) -> Void) async throws -> String {
         guard isConnected, !isWorking else { throw OBDError.notConnected }
         stopLive()
         isWorking = true
@@ -890,7 +890,7 @@ final class OBDService: ObservableObject {
             guard let evidence = standardOBDEvidence, evidence.sessionID == id else {
                 throw OBDError.notConnected
             }
-            return try await AdapterStabilityCheck.run(initial: evidence,
+            return try await AdapterStabilityCheck.run(initial: evidence, count: count,
                 sessionIsCurrent: { self.sessionID == id && self.isConnected },
                 now: { ProcessInfo.processInfo.systemUptime },
                 pause: { try await Task.sleep(nanoseconds: 1_000_000_000) },

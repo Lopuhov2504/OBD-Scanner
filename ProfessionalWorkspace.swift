@@ -44,6 +44,8 @@ struct ProfessionalWorkspaceView: View {
     @State private var stabilityRunning = false
     @State private var stabilityResult = ""
     @State private var stabilityProgress = ""
+    @State private var stabilityCount = 10
+    @State private var stabilityTask: Task<Void, Never>?
     @State private var showBrandSelector = false
     @State private var showModelSelector = false
     @State private var modelSearch = ""
@@ -602,28 +604,50 @@ struct ProfessionalWorkspaceView: View {
                     .foregroundStyle(Theme.text2)
                     .textSelection(.enabled)
             }
+            Picker("Длительность теста", selection: $stabilityCount) {
+                Text("10 запросов").tag(10)
+                Text("300 запросов").tag(300)
+            }
+            .pickerStyle(.segmented)
+            .disabled(stabilityRunning)
             Button {
+                let count = stabilityCount
                 stabilityRunning = true
                 stabilityResult = ""
-                stabilityProgress = "0 / 10"
-                Task {
+                stabilityProgress = "0 / \(count)"
+                stabilityTask = Task {
                     do {
-                        stabilityResult = try await obd.checkAdapterStability { done, total in
+                        stabilityResult = try await obd.checkAdapterStability(count: count) { done, total in
                             stabilityProgress = "\(done) / \(total)"
                         }
-                    } catch { stabilityResult = "Тест завершён: \(error.localizedDescription)" }
+                    } catch is CancellationError {
+                        stabilityResult = "Тест остановлен пользователем."
+                    } catch {
+                        stabilityResult = "Тест завершён: \(error.localizedDescription)"
+                    }
                     stabilityRunning = false
+                    stabilityTask = nil
                 }
             } label: {
-                Label(stabilityRunning ? "Тест связи · " + stabilityProgress : "Проверить стабильность (10 запросов)",
+                Label(stabilityRunning ? "Тест связи · " + stabilityProgress : "Проверить стабильность",
                       systemImage: "waveform.path.ecg")
             }
             .buttonStyle(.bordered)
             .disabled(!obd.isConnected || obd.isWorking || stabilityRunning)
+            if stabilityRunning {
+                Button("Остановить после текущего запроса") {
+                    stabilityTask?.cancel()
+                }
+                .buttonStyle(.bordered)
+            }
             if !stabilityResult.isEmpty {
                 Text(stabilityResult).font(.caption).foregroundStyle(Theme.text2).textSelection(.enabled)
+                ShareLink(item: stabilityResult) {
+                    Label("Поделиться результатом теста", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
             }
-            Text("Короткий тест выполняйте на стоящем автомобиле. Длительные испытания выполняются отдельно.")
+            Text("Тест только чтения на стоящем автомобиле. 300 запросов займут не менее 5 минут; проверка протокола каждые 30 запросов. Это не испытание физической шины CAN.")
                 .font(.caption).foregroundStyle(Theme.text2)
             Text("Подключение BLE / Wi-Fi и стандартная OBD-II диагностика доступны на вкладке «Гараж» после возврата.")
                 .font(.caption)
