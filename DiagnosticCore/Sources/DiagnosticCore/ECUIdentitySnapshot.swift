@@ -22,5 +22,8 @@ public struct ECUIdentitySnapshot {
     }
 
     public var softwareVersion: ECUIdentifierValue? { values[.softwareVersion] }
+    public var hardwareVersion: ECUIdentifierValue? { values[.hardwareVersion] }
+    public var manufacturer: ECUIdentifierValue? { values[.manufacturer] }
+    public var model: ECUIdentifierValue? { values[.model] }
     public var partNumber: ECUIdentifierValue? { values[.partNumber] }
 }

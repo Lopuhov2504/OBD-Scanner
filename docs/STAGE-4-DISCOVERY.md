@@ -23,3 +23,12 @@ The advanced production route registry remains empty. No claim of full ECU scan,
 - 4.6: injected read-only identification reader for documented ASCII part/software/hardware identifiers, session and protocol checks, negative/timeout distinction. Synthetic fixture only; no production ECU bus integration or arbitrary DID entry.
 - 4.7: correlate observed response address to exact selected profile and protocol references, as candidates only. No inferred identity and no automatic route creation.
 - 4.8: shareable local standard discovery report, no VIN or serial, regression tests and existing CI/IPA workflow. Physical validation and complete factory coverage remain open. No hero binary replacement or simulator changes.
+
+## 4.9–4.14 increments
+- 4.9 exact variant route evidence registry and nine-brand coverage counters; zero production records.
+- 4.10 one retry only for explicit NO DATA in the standard CAN discovery pass.
+- 4.11 manufacturer and model field definitions; no inferred identity.
+- 4.12 specification-specific ASCII, documented trailing padding and hexadecimal decoders for identification values.
+- 4.13 scoped result snapshot preserving missing, positive, negative and timeout states independently.
+- 4.14 separate hardware version, manufacturer and model accessors and synthetic multi-field regression tests.
+These are software foundations; real factory identification requires independently verified routes, DIDs, encoding and adapter hardware. No production factory commands enabled. CI and physical acceptance not claimed here.
