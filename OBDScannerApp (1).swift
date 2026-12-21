@@ -807,12 +807,16 @@ final class OBDService: ObservableObject {
 
     private func exclusive<T>(_ body: () async throws -> T) async throws -> T {
         let id = sessionID
-        while busy { try await Task.sleep(nanoseconds: 50_000_000) }
+        while busy {
+            guard sessionID == id, isConnected else { throw OBDError.notConnected }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
         try Task.checkCancellation()
         guard isConnected, sessionID == id else { throw OBDError.notConnected }
         busy = true
         defer { busy = false }
         let result = try await Self.$commandSession.withValue(id) { try await body() }
+        try Task.checkCancellation()
         guard sessionID == id else { throw OBDError.notConnected }
         return result
     }
@@ -834,8 +838,15 @@ final class OBDService: ObservableObject {
             let family = observation.family == .unknown ? "Не определено" : observation.family.rawValue
             let width = selected.selectedProtocol.identifierBits.map { "\($0)-bit" } ?? "не подтверждено"
             let selection = selected.automaticallySelected ? "автоматический" : "не отмечен как автоматический"
-            let standardStatus = standardOBDEvidence?.isCurrent(sessionID, observation: selected) == true
-                ? "ответ Mode 01 получен в текущем сеансе" : "не подтверждено"
+            guard let evidence = standardOBDEvidence,
+                  evidence.isCurrent(sessionID, observation: selected) else {
+                disconnect()
+                throw OBDError.message("Протокол изменился. Подключитесь снова.")
+            }
+            let freshReply = try await command("0100", timeout: 8)
+            let probe = try StandardAdapterProbe(identity: observation, initial: evidence,
+                sessionID: sessionID, supportedPIDReply: freshReply)
+            let standardStatus = "повторный Mode 01 подтверждён; строк ответа: \(probe.responderCount)"
             return "Адаптер: \(observation.identity)\nСемейство по ответу: \(family)\nПротокол: \(singleLine(protocolDescription))\nКод протокола: \(selected.selectedProtocol.rawValue)\nСтандартная OBD-II: \(standardStatus)\nВыбор: \(selection)\nCAN-адресация: \(width)\nРасширенная диагностика: не подтверждена"
         }
     }

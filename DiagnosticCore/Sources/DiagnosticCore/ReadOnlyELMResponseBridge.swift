@@ -35,10 +35,13 @@ public struct ReadOnlyELMResponseBridge {
             throw BridgeError.unexpectedCANIdentifier
         }
         var result: RequestResult?
-        for frame in frames {
+        for (index, frame) in frames.enumerated() {
             if let response = try discovery.consume(address: address, canData: frame.data, now: now) {
+                guard index == frames.count - 1 else {
+                    cancel()
+                    throw BridgeError.unexpectedFramesAfterCompletion
+                }
                 result = response
-                break
             }
         }
         if result != nil {
@@ -81,4 +84,5 @@ public enum BridgeError: Error, Equatable {
     case responseAddressMismatch
     case noActiveRequest
     case unexpectedCANIdentifier
+    case unexpectedFramesAfterCompletion
 }

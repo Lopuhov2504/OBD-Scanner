@@ -4,6 +4,7 @@ public enum ReadOnlyELMExchangeError: Error, Equatable {
     case routeNotRegistered
     case unsupportedRequest
     case incompleteResponse
+    case mismatchedDID
 }
 
 /// Executes one read-only UDS DID request on an already configured, independently
@@ -42,6 +43,9 @@ public enum ReadOnlyELMExchange {
         guard let result = try bridge.receiveELMCommandReply(
             reply.completeTranscript, expectedCommand: command, now: receivedAt) else {
             throw ReadOnlyELMExchangeError.incompleteResponse
+        }
+        if case .positive(let bytes) = result, !bytes.starts(with: request.payload) {
+            throw ReadOnlyELMExchangeError.mismatchedDID
         }
         return result
     }

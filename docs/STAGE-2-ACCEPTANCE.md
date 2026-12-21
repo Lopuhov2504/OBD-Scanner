@@ -11,3 +11,24 @@ Hardware acceptance remains open: physical BLE/TCP adapters, legacy vehicles (bo
 ## Stage 2.16 — strict legacy live data
 
 All 13 standard live PIDs in the app now use fixed-width Mode 01 validation on ISO9141/KWP sessions; conflicting headerless responders are not arbitrarily selected. Invalid/no-data replies clear the current displayed value without marking legacy PIDs permanently unsupported. ATDPN must identify a non-automatic selected protocol before session evidence is created. Existing non-legacy PID parsing remains unchanged. Synthetic regression tests cover widths, ambiguous responders and NO DATA. No new manufacturer-specific K-line or advanced CAN capability claims. Physical acceptance remains pending.
+
+## Stage 2.17–2.24 — transport hardening and physical acceptance preparation
+
+- 2.17/2.22: adapter inspection now repeats standard 0100 with session/protocol correlation and strict payload validation. Reported ELM327/Vgate/OBDLink/STN identity never grants advanced capabilities.
+- 2.18: classic CAN ISO-TP rejects oversized/interrupted frames, mismatched DID and extra frames after completed response. Existing 11/29-bit fixtures retained.
+- 2.19: offline flow-control capture parser validates status, block size and separation time. This does not transmit FC or establish adapter flow-control support.
+- 2.20: the fresh standard Mode 01 probe also works with the legacy ISO9141/KWP parser. Manufacturer-specific K-line remains blocked until documented commands and physical tests exist.
+- 2.21: queued operations stop if their session is replaced; cancellation checked after exclusive execution. Manual reconnect remains mandatory, with no replay.
+- 2.23: regression tests and existing unsigned IPA workflow.
+- 2.24: physical acceptance matrix below; no results fabricated.
+
+| Physical test | Required evidence | Status |
+| --- | --- | --- |
+| ELM327 BLE / Wi-Fi | exact adapter model and firmware, 0100/ATDPN exchange, reconnect log | pending |
+| Vgate BLE / Wi-Fi | same, actual supported transport | pending |
+| OBDLink BLE / Wi-Fi where supported | same, actual supported transport | pending |
+| CAN 11/29-bit | independently documented route, paired capture including FC, padding and timing | pending |
+| ISO9141 / KWP slow and fast | supported vehicle/bench, initialization and read-only capture | pending |
+| Disconnect/reconnect | interrupted read, stale response rejected, fresh handshake | pending |
+
+Do not test advanced requests on an unverified route. Keep vehicle stationary, use supported interfaces, redact VIN and other identifying details before sharing logs. Software CI is separate from physical acceptance. No simulator or signing changes.

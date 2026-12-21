@@ -19,7 +19,20 @@ public struct ISOTPReassembler {
     /// Returns a complete diagnostic payload, or nil while more frames are needed.
     /// Supports classic CAN (up to 8 bytes/frame) with 12-bit first-frame lengths.
     public mutating func consume(_ frame: [UInt8]) throws -> [UInt8]? {
+        do {
+            return try consumeValidated(frame)
+        } catch {
+            reset()
+            throw error
+        }
+    }
+
+    private mutating func consumeValidated(_ frame: [UInt8]) throws -> [UInt8]? {
         guard let header = frame.first else { throw ISOTPError.emptyFrame }
+        guard frame.count <= 8 else { throw ISOTPError.invalidLength }
+        if expectedLength != nil && header >> 4 != 2 {
+            throw ISOTPError.interruptedMessage
+        }
         switch header >> 4 {
         case 0:
             let count = Int(header & 0x0F)
@@ -66,4 +79,5 @@ public enum ISOTPError: Error, Equatable {
     case unexpectedConsecutiveFrame
     case sequenceMismatch
     case unsupportedFrameType
+    case interruptedMessage
 }
