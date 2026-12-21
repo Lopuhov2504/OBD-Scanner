@@ -152,6 +152,9 @@ public enum ECUDiscoveryReporting {
                 lines.append("CAN \(row.responder.address) | PID 01–20: \(pids) | справочных кандидатов: \(row.referenceIDs.count)")
             }
         }
+        lines.append("Объём опроса: стандартный Mode 01 PID 00, только чтение.")
+        lines.append("Заводских маршрутов в рабочем каталоге: \(ECURouteEvidenceIndex.production.records.count)")
+        lines.append("Заводских сетей в рабочем каталоге: \(ECUNetworkInventory.production.entries.count)")
         lines.append("Назначение, номер и версии ECU не подтверждены этим опросом.")
         lines.append("Отсутствие ответа не означает отсутствие блока. Заводской опрос требует проверенных маршрутов.")
         return lines.joined(separator: "\n")

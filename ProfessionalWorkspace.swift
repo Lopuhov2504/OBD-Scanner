@@ -678,7 +678,8 @@ struct ProfessionalWorkspaceView: View {
                                     .font(.subheadline.bold())
                                 Text(entry.scope.map { "\($0.brand) \($0.model) · \($0.modelYear)" } ?? "Профиль не выбран")
                                 Text("Протокол: \(entry.report.protocolCode) · исторический результат")
-                                ShareLink(item: ECUDiscoveryReporting.text(report: entry.report, scope: entry.scope, catalog: .production))
+                                ShareLink(item: "Исторический результат · \(entry.capturedAt.formatted(date: .abbreviated, time: .shortened))\n" +
+                                    ECUDiscoveryReporting.text(report: entry.report, scope: entry.scope, catalog: .production))
                             }.font(.caption).proField()
                         }
                     }
