@@ -27,6 +27,13 @@ struct ProfessionalWorkspaceView: View {
     @AppStorage("pro.vehicle.model") private var model = ""
     @AppStorage("pro.vehicle.generation") private var generation = ""
     @AppStorage("pro.vehicle.year") private var year = ""
+    @AppStorage("pro.vehicle.engine") private var engine = ""
+    @AppStorage("pro.vehicle.fuel") private var fuel = ""
+    @AppStorage("pro.vehicle.displacement") private var displacement = ""
+    @AppStorage("pro.vehicle.power") private var power = ""
+    @AppStorage("pro.vehicle.transmission") private var transmission = ""
+    @AppStorage("pro.vehicle.trim") private var trim = ""
+    @AppStorage("pro.vehicle.powertrainReference") private var powertrainReference = ""
     @State private var brandSearch = ""
     @State private var adapterInspection = ""
     @State private var adapterInspectionRunning = false
@@ -59,6 +66,7 @@ struct ProfessionalWorkspaceView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     header
                     profileCard
+                    powertrainCard
                     ecusCard
                     connectionCard
                     limitationCard
@@ -69,6 +77,10 @@ struct ProfessionalWorkspaceView: View {
             }
             .background(AppBackground())
             .toolbar(.hidden, for: .navigationBar)
+            .onChange(of: brand) { _ in clearPowertrain() }
+            .onChange(of: model) { _ in clearPowertrain() }
+            .onChange(of: generation) { _ in clearPowertrain() }
+            .onChange(of: year) { _ in clearPowertrain() }
             .sheet(isPresented: $showBrandSelector) {
                 NavigationStack {
                     List {
@@ -240,9 +252,90 @@ struct ProfessionalWorkspaceView: View {
         .proCard()
     }
 
+    private var powertrainOptions: [ReferencePowertrain] {
+        ReferencePowertrainIndex.examples(brand: brand, model: model,
+                                          generation: generation, year: Int(year))
+    }
+
+    private func clearPowertrain() {
+        engine = ""
+        fuel = ""
+        displacement = ""
+        power = ""
+        transmission = ""
+        trim = ""
+        powertrainReference = ""
+    }
+
+    private func applyPowertrain(_ item: ReferencePowertrain) {
+        engine = item.engine
+        fuel = item.fuel
+        displacement = item.liters.map { String($0) } ?? ""
+        power = item.power
+        transmission = item.transmission
+        trim = item.trim
+        powertrainReference = item.id
+    }
+
+    private var selectedReference: ReferencePowertrain? {
+        powertrainOptions.first { item in
+            item.id == powertrainReference &&
+            item.engine == engine && item.fuel == fuel &&
+            (item.liters.map { String($0) } ?? "") == displacement &&
+            item.power == power && item.transmission == transmission && item.trim == trim
+        }
+    }
+
+    private var powertrainCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            label("02", "Двигатель и трансмиссия")
+            if !powertrainOptions.isEmpty {
+                Menu {
+                    ForEach(powertrainOptions) { item in
+                        Button {
+                            applyPowertrain(item)
+                        } label: {
+                            Text("\(item.engine) · \(item.power) · \(item.transmission) · \(item.modelYear.map { String($0) } ?? "пример")")
+                        }
+                    }
+                } label: {
+                    HStack {
+                        Text("Выбрать справочный вариант")
+                        Spacer()
+                        Image(systemName: "chevron.down")
+                    }.proField()
+                }
+                .tint(Theme.accent)
+            }
+            TextField("Двигатель / код двигателя", text: $engine).proField()
+            TextField("Топливо", text: $fuel).proField()
+            HStack {
+                TextField("Объём, л", text: $displacement).keyboardType(.decimalPad).proField()
+                TextField("Мощность и единицы", text: $power).proField()
+            }
+            TextField("Коробка передач", text: $transmission).proField()
+            TextField("Комплектация", text: $trim).proField()
+            if let item = selectedReference {
+                Text(item.modelYear.map { "Пример модельного года \($0)" } ??
+                     "Справочный пример: \(item.referenceYear). Модельный год не подтверждён.")
+                    .font(.caption).foregroundStyle(Theme.warn)
+                if let url = URL(string: item.source) {
+                    Link("Источник технических данных", destination: url)
+                        .font(.caption).tint(Theme.accent)
+                }
+            } else {
+                Text("Ручной профиль. Для отсутствующих вариантов введите данные автомобиля самостоятельно.")
+                    .font(.caption).foregroundStyle(Theme.text2)
+            }
+            Text("Параметры не подтверждают установленный ECU или диагностический протокол. Мощность отображается в единицах источника.")
+                .font(.caption).foregroundStyle(Theme.text2)
+        }.proCard()
+        .disabled(!profileReady)
+    }
+
     private var ecusCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            label("02", "Системы автомобиля")
+            label("03", "Системы автомобиля")
             if !profileReady {
                 Label("Сначала укажите марку и модель", systemImage: "info.circle")
                     .font(.subheadline)
@@ -279,7 +372,7 @@ struct ProfessionalWorkspaceView: View {
 
     private var connectionCard: some View {
         VStack(alignment: .leading, spacing: 9) {
-            label("03", "OBD-соединение")
+            label("04", "OBD-соединение")
             Label(obd.isConnected ? "Адаптер подключён" : "Нет соединения с адаптером",
                   systemImage: obd.isConnected ? "checkmark.circle.fill" : "antenna.radiowaves.left.and.right")
                 .foregroundStyle(obd.isConnected ? Theme.ok : Theme.text2)

@@ -5,3 +5,7 @@ Initial independently authored model-name index: 126 entries in nine brand group
 ## Generation and year selection
 
 12 initial reference windows across all nine groups; sources stored per entry. Windows deliberately do not claim complete model-year or production coverage. The generation/year selector is scoped to the current model, with manual fallback. No diagnostic address or capability is inferred.
+
+## Engine and transmission examples
+
+14 examples across nine groups with explicit source URLs and separate model year/reference year. Source power units are retained; missing displacement, trim or transmission are not guessed. The profile supports manual engine/fuel/displacement/power/transmission/trim entry. A reference is only shown as selected when fields match; dependent data clears when the vehicle selection changes. The example catalog is not complete and does not authorize ECU commands. Some generation associations are catalog navigation references rather than VIN-specific manufacturer confirmation.
