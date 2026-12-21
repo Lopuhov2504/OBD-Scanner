@@ -1,0 +1,288 @@
+import SwiftUI
+import DiagnosticCore
+
+// Professional workspace is a navigation and planning surface, not an ECU command executor.
+// Brand names come from the nine manufacturer columns observed in the supplied reference APK.
+// No proprietary model mappings, ECU commands, or calibration data are embedded here.
+private enum ProCatalog {
+    static let brands = [
+        "Alfa Romeo", "Fiat / Fiat Professional", "Lancia", "Abarth",
+        "Dodge / RAM", "Chrysler", "Jeep", "Peugeot", "Citroën"
+    ]
+
+    // Generic ECU families for navigation only. Discovery is not inferred from selection.
+    static let families: [(String, String, String)] = [
+        ("Двигатель", "ENGINE", "engine.combustion"),
+        ("Трансмиссия", "TRANSMISSION", "gearshape"),
+        ("ABS / ESP", "ABS", "steeringwheel"),
+        ("Кузов / BCM", "BODY", "car.side"),
+        ("Приборная панель", "CLUSTER", "speedometer"),
+        ("Подушки безопасности", "SRS", "shield.lefthalf.filled"),
+        ("Климат", "HVAC", "thermometer.medium"),
+        ("Электроусилитель", "STEERING", "steeringwheel"),
+        ("Прочие блоки", "OTHER", "cpu")
+    ]
+}
+
+struct ProfessionalWorkspaceView: View {
+    @EnvironmentObject private var obd: OBDService
+    @AppStorage("pro.vehicle.brand") private var brand = ""
+    @AppStorage("pro.vehicle.model") private var model = ""
+    @AppStorage("pro.vehicle.generation") private var generation = ""
+    @AppStorage("pro.vehicle.year") private var year = ""
+    @State private var brandSearch = ""
+    @State private var selectedECU: String?
+    @State private var showBrandSelector = false
+
+    private var filteredBrands: [String] {
+        let q = brandSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        return q.isEmpty ? ProCatalog.brands : ProCatalog.brands.filter {
+            $0.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    private var profileReady: Bool {
+        !brand.isEmpty && !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    header
+                    profileCard
+                    ecusCard
+                    connectionCard
+                    limitationCard
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 30)
+            }
+            .background(AppBackground())
+            .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $showBrandSelector) {
+                NavigationStack {
+                    List {
+                        ForEach(filteredBrands, id: \.self) { item in
+                            Button {
+                                brand = item
+                                showBrandSelector = false
+                                brandSearch = ""
+                            } label: {
+                                HStack {
+                                    Text(item)
+                                    Spacer()
+                                    if item == brand { Image(systemName: "checkmark.circle.fill") }
+                                }
+                            }
+                        }
+                    }
+                    .searchable(text: $brandSearch, prompt: "Поиск марки")
+                    .navigationTitle("Выбор марки")
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Закрыть") { showBrandSelector = false }
+                        }
+                    }
+                }
+            }
+            .navigationDestination(item: $selectedECU) { ecu in
+                ProfessionalECUView(ecuName: ecu, brand: brand, model: model,
+                                    connected: obd.isConnected)
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Image(systemName: "square.stack.3d.up.fill")
+                    .foregroundStyle(Theme.accent)
+                Text("OBD SCANNER · PROFESSIONAL")
+                    .font(.system(size: 12, weight: .heavy, design: .rounded))
+                    .tracking(0.7)
+            }
+            Text("Диагностика по блокам")
+                .font(.system(size: 28, weight: .bold))
+                .foregroundStyle(.white)
+            Text("Выберите автомобиль и систему. Недоступные процедуры не выдаются за работающие.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.text2)
+        }
+    }
+
+    private var profileCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            label("01", "Профиль автомобиля")
+            Button { showBrandSelector = true } label: {
+                HStack {
+                    Image(systemName: "car.side")
+                    Text(brand.isEmpty ? "Выбрать марку" : brand)
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.accent)
+            TextField("Модель (введите вручную)", text: $model)
+                .textInputAutocapitalization(.words)
+                .proField()
+            HStack {
+                TextField("Поколение / кузов", text: $generation)
+                    .proField()
+                TextField("Год", text: $year)
+                    .keyboardType(.numberPad)
+                    .proField()
+                    .frame(maxWidth: 100)
+            }
+            Text("Марки подтверждены как разделы справочника. Полный список моделей и совместимость ещё не верифицированы.")
+                .font(.caption)
+                .foregroundStyle(Theme.text2)
+        }
+        .proCard()
+    }
+
+    private var ecusCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            label("02", "Системы автомобиля")
+            if !profileReady {
+                Label("Сначала укажите марку и модель", systemImage: "info.circle")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.text2)
+            }
+            ForEach(ProCatalog.families, id: \.1) { title, _, icon in
+                Button {
+                    selectedECU = title
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: icon)
+                            .frame(width: 26)
+                            .foregroundStyle(Theme.accent)
+                        Text(title)
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text("НЕ ПРОВЕРЕНО")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Theme.text2)
+                        Image(systemName: "chevron.right")
+                            .foregroundStyle(Theme.text2)
+                    }
+                    .padding(.vertical, 7)
+                }
+                .disabled(!profileReady)
+                if title != ProCatalog.families.last?.0 { Divider().overlay(Color.white.opacity(0.06)) }
+            }
+            Text("Перечень является навигационным шаблоном, а не результатом опроса ECU.")
+                .font(.caption)
+                .foregroundStyle(Theme.text2)
+        }
+        .proCard()
+    }
+
+    private var connectionCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            label("03", "OBD-соединение")
+            Label(obd.isConnected ? "Адаптер подключён" : "Нет соединения с адаптером",
+                  systemImage: obd.isConnected ? "checkmark.circle.fill" : "antenna.radiowaves.left.and.right")
+                .foregroundStyle(obd.isConnected ? Theme.ok : Theme.text2)
+            Text("Подключение BLE / Wi-Fi и стандартная OBD-II диагностика доступны на вкладке «Авто» после возврата.")
+                .font(.caption)
+                .foregroundStyle(Theme.text2)
+        }
+        .proCard()
+    }
+
+    private var limitationCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Режим предварительного просмотра", systemImage: "exclamationmark.shield")
+                .font(.subheadline.bold())
+                .foregroundStyle(Theme.warn)
+            Text("Расширенные команды, кодирование, активные тесты и процедуры обслуживания пока не подключены к транспорту. Запись в ECU отключена.")
+                .font(.caption)
+                .foregroundStyle(Theme.text2)
+        }
+        .proCard()
+    }
+
+    private func label(_ number: String, _ title: String) -> some View {
+        HStack(spacing: 8) {
+            Text(number).foregroundStyle(Theme.accent)
+            Text(title).foregroundStyle(.white)
+        }
+        .font(.system(size: 14, weight: .bold))
+    }
+}
+
+private struct ProfessionalECUView: View {
+    let ecuName: String
+    let brand: String
+    let model: String
+    let connected: Bool
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(ecuName)
+                    .font(.system(size: 28, weight: .bold))
+                Text("\(brand) · \(model)")
+                    .foregroundStyle(Theme.text2)
+                Label("Блок не идентифицирован по диагностическому протоколу",
+                      systemImage: "questionmark.circle")
+                    .foregroundStyle(Theme.warn)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+
+                ForEach([
+                    ("Ошибки DTC", "Стандартные ошибки OBD-II доступны в основной вкладке «Диагностика». Расширенные ошибки этого ECU пока не реализованы."),
+                    ("Параметры блока", "Нет проверенных PID / DID для выбранного блока."),
+                    ("Идентификация ECU", "Нужны адреса, транспорт и подтверждённые ответы конкретного автомобиля."),
+                    ("Активные тесты", "Недоступно без проверенных команд и защитных условий."),
+                    ("Кодирование и конфигурация", "Функции записи отключены до независимой верификации."),
+                    ("Сервисные процедуры", "Нет подтверждённых процедур для выбранной комбинации.")
+                ], id: \.0) { name, detail in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(name).font(.headline)
+                        Text(detail).font(.caption).foregroundStyle(Theme.text2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .proCard()
+                }
+                Text(connected ? "OBD-II адаптер подключён. Расширенный ECU-протокол не подтверждён." :
+                                "Подключите адаптер, чтобы использовать доступные стандартные функции OBD-II.")
+                    .foregroundStyle(Theme.text2)
+                    .font(.caption)
+            }
+            .padding(18)
+        }
+        .background(AppBackground())
+        .navigationTitle("Блок управления")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct ProfessionalFieldModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(12)
+            .foregroundStyle(.white)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 11))
+    }
+}
+
+private struct ProfessionalCardModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(15)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08)))
+    }
+}
+
+private extension View {
+    func proField() -> some View { modifier(ProfessionalFieldModifier()) }
+    func proCard() -> some View { modifier(ProfessionalCardModifier()) }
+}
