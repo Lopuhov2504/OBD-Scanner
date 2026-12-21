@@ -5,6 +5,7 @@ public struct ECUDiscoveryHistoryEntry: Codable, Equatable, Identifiable {
     public let capturedAt: Date
     public let scope: VehicleDiagnosticScope?
     public let report: StandardECUDiscoveryReport
+    public let evidence: ScanEvidence?
 }
 
 public enum ECUDiscoveryHistoryError: Error { case invalidData }
@@ -26,7 +27,7 @@ public struct ECUDiscoveryHistory {
         let decoded = try JSONDecoder().decode(Envelope.self, from: data)
         guard decoded.version == 1, decoded.entries.count <= Self.limit,
               Set(decoded.entries.map(\.id)).count == decoded.entries.count,
-              decoded.entries.allSatisfy({ Self.valid($0.report) &&
+              decoded.entries.allSatisfy({ Self.valid($0.report) && ($0.evidence?.valid ?? true) &&
                   $0.capturedAt.timeIntervalSinceReferenceDate.isFinite &&
                   ($0.scope?.isComplete ?? true) }) else {
             throw ECUDiscoveryHistoryError.invalidData
@@ -35,10 +36,13 @@ public struct ECUDiscoveryHistory {
     }
 
     public mutating func append(report: StandardECUDiscoveryReport, scope: VehicleDiagnosticScope?,
-                                capturedAt: Date) throws {
-        guard Self.valid(report), capturedAt.timeIntervalSinceReferenceDate.isFinite,
+                                capturedAt: Date, evidence: ScanEvidence? = nil) throws {
+        guard Self.valid(report), evidence?.valid ?? true, capturedAt.timeIntervalSinceReferenceDate.isFinite,
               scope?.isComplete ?? true else { throw ECUDiscoveryHistoryError.invalidData }
-        entries.append(.init(id: UUID(), capturedAt: capturedAt, scope: scope, report: report))
+        if entries.contains(where: {
+            $0.capturedAt == capturedAt && $0.scope == scope && $0.report == report && $0.evidence == evidence
+        }) { return }
+        entries.append(.init(id: UUID(), capturedAt: capturedAt, scope: scope, report: report, evidence: evidence))
         if entries.count > Self.limit { entries.removeFirst(entries.count - Self.limit) }
     }
 
@@ -51,7 +55,7 @@ public struct ECUDiscoveryHistory {
     private static func valid(_ report: StandardECUDiscoveryReport) -> Bool {
         guard let value = ELMProtocol(rawValue: report.protocolCode) else { return false }
         if let count = report.headerlessReplyCount {
-            return report.responders.isEmpty && (1...256).contains(count) && LegacyOBDExchange.supports(value)
+            return report.responders.isEmpty && (1...256).contains(count) && StandardECUDiscovery.usesHeaderlessReport(value)
         }
         guard let bits = value.identifierBits, !report.responders.isEmpty,
               report.responders.count <= 256,
@@ -63,5 +67,41 @@ public struct ECUDiscoveryHistory {
                 row.supportedPIDs.count <= 32 && Set(row.supportedPIDs).count == row.supportedPIDs.count &&
                 row.supportedPIDs.allSatisfy { (1...32).contains($0) }
         }
+    }
+}
+
+public struct ScanEvidence: Codable, Equatable {
+    let inspected: Bool
+    let requested: Int?
+    let completed: Int?
+    let passed: Bool?
+    let mean: Double?
+
+    init(scan: ProfessionalScan) {
+        inspected = scan.inspectionCompleted
+        requested = scan.stability?.requested
+        completed = scan.stability?.completed
+        passed = scan.stability?.passed
+        mean = scan.stability?.averageMilliseconds
+    }
+
+    var valid: Bool {
+        guard let requested, let completed, let passed else {
+            return requested == nil && completed == nil && passed == nil && mean == nil
+        }
+        guard (1...300).contains(requested), (0...requested).contains(completed),
+              !passed || completed == requested else { return false }
+        if completed == 0 { return mean == nil }
+        guard let mean else { return false }
+        return mean.isFinite && mean >= 0
+    }
+
+    public var text: String {
+        var lines = [inspected ? "Проверка адаптера выполнена до опроса" : "Нет проверки адаптера до опроса"]
+        if let requested, let completed, let passed {
+            lines.append("Стабильность: \(completed)/\(requested) · " + (passed ? "пройдено" : "не пройдено"))
+            if let mean { lines.append(String(format: "Средняя задержка ответа: %.0f мс", mean)) }
+        } else { lines.append("Нет замера стабильности для этого сеанса и протокола") }
+        return lines.joined(separator: "\n")
     }
 }

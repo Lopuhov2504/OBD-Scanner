@@ -31,6 +31,8 @@ public enum VINCatalogLookup {
     }
 
     private struct Row: Decodable {
+        let ErrorCode: String?
+        let VIN: String?
         let Make: String?
         let Model: String?
         let ModelYear: String?
@@ -41,13 +43,20 @@ public enum VINCatalogLookup {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    public static func decode(_ data: Data) throws -> VINVehicleSuggestion {
+    public static func decode(_ data: Data, requestedVIN: String? = nil) throws -> VINVehicleSuggestion {
         let reply = try JSONDecoder().decode(Reply.self, from: data)
         guard reply.Results.count == 1, let row = reply.Results.first,
               let make = row.Make, let model = row.Model,
               let yearText = row.ModelYear, let year = Int(yearText),
               (1886...2100).contains(year), !key(make).isEmpty, !key(model).isEmpty else {
             throw VINLookupError.incompleteResponse
+        }
+        if let requestedVIN {
+            let expected = try normalizedVIN(requestedVIN)
+            guard let reported = row.VIN, try normalizedVIN(reported) == expected,
+                  row.ErrorCode?.trimmingCharacters(in: .whitespacesAndNewlines) == "0" else {
+                throw VINLookupError.incompleteResponse
+            }
         }
         let aliases: [String: String] = [
             "alfa romeo": "Alfa Romeo", "fiat": "Fiat / Fiat Professional",

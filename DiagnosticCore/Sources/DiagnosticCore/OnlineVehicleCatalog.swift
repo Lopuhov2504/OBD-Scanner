@@ -39,8 +39,9 @@ public enum OnlineVehicleCatalog {
             guard let reportedMake = row.Make_Name, key(reportedMake) == key(make),
                   let raw = row.Model_Name else { return nil }
             let model = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !model.isEmpty, seen.insert(key(model)).inserted else { return nil }
+            guard !model.isEmpty else { return nil }
             let display = key(make) == "ram" && !key(model).hasPrefix("ram ") ? "RAM " + model : model
+            guard seen.insert(key(display)).inserted else { return nil }
             return .init(make: make, model: display, modelYear: year)
         }.sorted { $0.model.localizedStandardCompare($1.model) == .orderedAscending }
     }

@@ -44,7 +44,12 @@ public enum AdapterStabilityCheck {
             try checkSession()
             let reply = try await send("ATDPN")
             try checkSession()
-            let observation = try ELMProtocolObservation(reply: reply)
+            let observation: ELMProtocolObservation
+            do { observation = try ELMProtocolObservation(reply: reply) }
+            catch {
+                if sessionIsCurrent() { invalidate() }
+                throw error
+            }
             guard initial.isCurrent(initial.sessionID, observation: observation) else {
                 if sessionIsCurrent() { invalidate() }
                 throw Failure.protocolChanged

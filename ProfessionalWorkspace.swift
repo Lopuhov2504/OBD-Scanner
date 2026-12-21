@@ -38,6 +38,7 @@ struct ProfessionalWorkspaceView: View {
     @State private var brandSearch = ""
     @State private var adapterInspection = ""
     @AppStorage("pro.ecu.history.v1") private var discoveryHistoryData = Data()
+    @State private var confirmHistoryDeletion = false
     @State private var discoveryRunning = false
     @State private var discoveryError = ""
     @State private var adapterInspectionRunning = false
@@ -345,7 +346,7 @@ struct ProfessionalWorkspaceView: View {
             }
             try Task.checkCancellation()
             guard (try? VINCatalogLookup.normalizedVIN(vinInput)) == vin else { return }
-            vinSuggestion = try VINCatalogLookup.decode(data)
+            vinSuggestion = try VINCatalogLookup.decode(data, requestedVIN: vin)
             vinStatus = "Проверьте найденную модель перед применением."
         } catch {
             vinStatus = "Не удалось однозначно определить модель из каталога. Проверьте VIN, интернет или заполните профиль вручную."
@@ -596,14 +597,18 @@ struct ProfessionalWorkspaceView: View {
                     .font(.caption).foregroundStyle(Theme.text2)
             }
             Button {
+                let started = obd.sessionID
                 adapterInspectionRunning = true
                 adapterInspection = ""
                 Task {
                     do {
-                        adapterInspection = try await obd.inspectProfessionalAdapter()
+                        guard started == obd.sessionID else { throw CancellationError() }
+                        let result = try await obd.inspectProfessionalAdapter()
+                        if started == obd.sessionID { adapterInspection = result }
                     } catch {
                         adapterInspection = "Проверка не выполнена: \\(error.localizedDescription)"
                     }
+                    if started != obd.sessionID { adapterInspection = "" }
                     adapterInspectionRunning = false
                 }
             } label: {
@@ -625,12 +630,14 @@ struct ProfessionalWorkspaceView: View {
             .pickerStyle(.segmented)
             .disabled(stabilityRunning)
             Button {
+                let started = obd.sessionID
                 let count = stabilityCount
                 stabilityRunning = true
                 stabilityResult = ""
                 stabilityProgress = "0 / \(count)"
                 stabilityTask = Task {
                     do {
+                        guard started == obd.sessionID else { throw CancellationError() }
                         stabilityResult = try await obd.checkAdapterStability(count: count) { done, total in
                             stabilityProgress = "\(done) / \(total)"
                         }
@@ -639,6 +646,7 @@ struct ProfessionalWorkspaceView: View {
                     } catch {
                         stabilityResult = "Тест завершён: \(error.localizedDescription)"
                     }
+                    if started != obd.sessionID { stabilityResult = "" }
                     stabilityRunning = false
                     stabilityTask = nil
                 }
@@ -680,12 +688,17 @@ struct ProfessionalWorkspaceView: View {
             Text("Стандартный OBD-II · чтение поддерживаемых PID. Выполняйте на стоящем автомобиле.")
                 .font(.caption).foregroundStyle(Theme.text2)
             Button {
+                let started = obd.sessionID
                 let capturedScope = diagnosticScope
                 discoveryRunning = true
                 discoveryError = ""
                 Task {
-                    do { try await obd.discoverStandardECUs(scope: capturedScope) }
+                    do {
+                        guard started == obd.sessionID else { throw CancellationError() }
+                        try await obd.discoverStandardECUs(scope: capturedScope)
+                    }
                     catch { discoveryError = error.localizedDescription }
+                    if started != obd.sessionID { discoveryError = "" }
                     discoveryRunning = false
                 }
             } label: {
@@ -753,7 +766,11 @@ struct ProfessionalWorkspaceView: View {
                                     .font(.subheadline.bold())
                                 Text(entry.scope.map { "\($0.brand) \($0.model) · \($0.modelYear)" } ?? "Профиль не выбран")
                                 Text("Протокол: \(entry.report.protocolCode) · исторический результат")
+                                if let evidence = entry.evidence {
+                                    Text(evidence.text)
+                                }
                                 ShareLink(item: "Исторический результат · \(entry.capturedAt.formatted(date: .abbreviated, time: .shortened))\n" +
+                                    (entry.evidence.map { $0.text + "\n" } ?? "") +
                                     ECUDiscoveryReporting.text(report: entry.report, scope: entry.scope, catalog: .production))
                             }.font(.caption).proField()
                         }
@@ -763,8 +780,12 @@ struct ProfessionalWorkspaceView: View {
                         .font(.caption).foregroundStyle(Theme.warn)
                 }
                 Button("Удалить сохранённую историю", role: .destructive) {
-                    discoveryHistoryData = Data()
+                    confirmHistoryDeletion = true
                 }.font(.caption)
+                .confirmationDialog("Удалить все сохранённые опросы?", isPresented: $confirmHistoryDeletion, titleVisibility: .visible) {
+                    Button("Удалить все опросы", role: .destructive) { discoveryHistoryData = Data() }
+                    Button("Отмена", role: .cancel) {}
+                }
             }
             if !discoveryError.isEmpty {
                 Text(discoveryError).font(.caption).foregroundStyle(Theme.warn)

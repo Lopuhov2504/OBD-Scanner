@@ -41,6 +41,10 @@ public enum StandardECUDiscoveryError: Error, Equatable {
 /// Standard emissions-related Mode 01 PID 00 only. No address sweep,
 /// physical requests, inferred ECU names, factory commands, or writes.
 public enum StandardECUDiscovery {
+    static func usesHeaderlessReport(_ value: ELMProtocol) -> Bool {
+        LegacyOBDExchange.supports(value) || value == .j1850PWM || value == .j1850VPW
+    }
+
     /// Only a complete, unambiguous NO DATA reply permits a repeat.
     static func isExplicitNoData(_ raw: String) -> Bool {
         var lines = raw.components(separatedBy: .newlines)
@@ -108,17 +112,23 @@ public enum StandardECUDiscovery {
             return response
         }
         progress(.checkingProtocol)
-        let observation = try ELMProtocolObservation(reply: await checked("ATDPN"))
+        let initialReply = try await checked("ATDPN")
+        let observation: ELMProtocolObservation
+        do { observation = try ELMProtocolObservation(reply: initialReply) }
+        catch {
+            if sessionIsCurrent() { invalidate() }
+            throw error
+        }
         guard initial.isCurrent(sessionID, observation: observation) else {
             if sessionIsCurrent() { invalidate() }
             throw StandardECUDiscoveryError.sessionChanged
         }
-        if LegacyOBDExchange.supports(observation.selectedProtocol) {
+        if usesHeaderlessReport(observation.selectedProtocol) {
             progress(.reading)
             let raw = try await checked("0100")
             progress(.validating)
-            let rows = try LegacyOBDExchange.decode(body: raw, pid: 0, observation: observation)
-            // Headerless K-line replies carry no evidence of the selected protocol.
+            let rows = try LegacyOBDExchange.decodeStandardHeaderless(body: raw, pid: 0)
+            // Headerless standard replies carry no evidence of the selected protocol.
             do {
                 let after = try ELMProtocolObservation(reply: await checked("ATDPN"))
                 guard initial.isCurrent(sessionID, observation: after) else {

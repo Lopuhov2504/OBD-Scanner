@@ -43,19 +43,13 @@ public struct ProfessionalScan {
 
     public var summary: String {
         var lines = ["Опрос OBD-II · " + ISO8601DateFormatter().string(from: capturedAt),
-                     inspectionCompleted ? "Проверка адаптера выполнена в этом сеансе" : "Нет проверки адаптера в этом сеансе"]
-        if let stability {
-            lines.append("Стабильность: \(stability.completed)/\(stability.requested) · " + (stability.passed ? "пройдено" : "не пройдено"))
-            if let average = stability.averageMilliseconds {
-                lines.append(String(format: "Средняя задержка ответа: %.0f мс", average))
-            }
-        } else { lines.append("Нет замера стабильности для этого сеанса и протокола") }
+                     ScanEvidence(scan: self).text]
         lines.append(catalogStatus)
         lines.append("Опрос стандартный. Заводская совместимость ЭБУ не подтверждена.")
         return lines.joined(separator: "\n")
     }
 
     public func save(in history: inout ECUDiscoveryHistory) throws {
-        try history.append(report: report, scope: scope, capturedAt: capturedAt)
+        try history.append(report: report, scope: scope, capturedAt: capturedAt, evidence: ScanEvidence(scan: self))
     }
 }
