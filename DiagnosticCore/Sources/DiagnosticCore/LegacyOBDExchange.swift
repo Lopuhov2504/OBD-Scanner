@@ -31,8 +31,16 @@ public enum LegacyOBDExchange {
 
     public static func decode(body: String, pid: UInt8,
                               observation: ELMProtocolObservation) throws -> [[UInt8]] {
-        let expected = try command(pid: pid, observation: observation)
+        _ = try command(pid: pid, observation: observation)
+        return try decodeStandardHeaderless(body: body, pid: pid)
+    }
+
+    /// The fixed Mode 01 payload is shared by ELM-managed standard protocols.
+    /// No K-line protocol is fabricated to parse a CAN response.
+    static func decodeStandardHeaderless(body: String, pid: UInt8) throws -> [[UInt8]] {
+        guard body.utf8.count <= 65536 else { throw LegacyOBDExchangeError.malformedReply }
         guard let length = lengths[pid] else { throw LegacyOBDExchangeError.unsupportedPID }
+        let expected = String(format: "01%02X", Int(pid))
         var lines = body.components(separatedBy: .newlines)
             .map { $0.uppercased().filter { !$0.isWhitespace } }
             .filter { !$0.isEmpty }

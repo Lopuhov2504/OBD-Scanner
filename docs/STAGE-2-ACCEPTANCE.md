@@ -47,3 +47,6 @@ Opt-in single reconnect after an established idle transport closes. No replay, n
 
 ## 2.37–2.40
 Combined strict classic-CAN capture validator checks address direction, first/consecutive frame sizing, flow-control permission, block size, separation and configured deadlines. Network observations bind nominal standard CAN rate and identifier width to a session and named network; do not identify HS/MS physical wiring or authorize switching. Synthetic tests only. Physical flow-control transmission, actual bus timing, additional network access and hardware validation remain open.
+
+## 2.41–2.44
+Integrated read-only adapter capability inspection in the iOS app: ATI/ATDPN/ATDP/0100/ATDPN, exact session binding, protocol-change invalidation, bounded strict standard Mode 01 parsing, union of observed PID bitmaps, transport family and explicit unverified features. No synthetic legacy observation for CAN; unsupported user CAN/J1939 protocols rejected by this standard check. Fixtures cover ELM327, Vgate, OBDLink and legacy protocol variants. Factory K-line initialization, physical network switching and advanced brand-specific capabilities remain blocked until documented hardware and vehicle tests; no vendor commands guessed.

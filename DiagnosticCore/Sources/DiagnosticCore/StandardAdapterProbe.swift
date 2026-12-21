@@ -5,6 +5,7 @@ public struct StandardAdapterProbe: Equatable {
     public let sessionID: UUID
     public let identity: AdapterIdentityObservation
     public let responderCount: Int
+    public let supportedPIDBitmaps: [[UInt8]]
 
     public init(identity: AdapterIdentityObservation, initial: StandardOBDSessionEvidence,
                 sessionID: UUID, supportedPIDReply: String) throws {
@@ -12,20 +13,15 @@ public struct StandardAdapterProbe: Equatable {
             throw ELMConfigurationExecutionError.sessionChanged
         }
         let value = identity.protocolObservation.selectedProtocol
-        guard value != .automatic else { throw ELMProtocolObservationError.invalidReply }
-        // ELM-managed headerless standard replies only. For CAN, 0100 is a
-        // single-frame standard Mode 01 payload after adapter auto-formatting.
-        let rows: [[UInt8]]
-        if LegacyOBDExchange.supports(value) {
-            rows = try LegacyOBDExchange.decode(body: supportedPIDReply, pid: 0, observation: identity.protocolObservation)
-        } else {
-            // Same Mode 01 payload layout; no legacy initialization is performed.
-            let parsingObservation = try ELMProtocolObservation(reply: "3")
-            rows = try LegacyOBDExchange.decode(body: supportedPIDReply, pid: 0, observation: parsingObservation)
+        guard value.isStandardOBDCAN || LegacyOBDExchange.supports(value) ||
+              value == .j1850PWM || value == .j1850VPW else {
+            throw LegacyOBDExchangeError.unsupportedProtocol
         }
+        let rows = try LegacyOBDExchange.decodeStandardHeaderless(body: supportedPIDReply, pid: 0)
         self.sessionID = sessionID
         self.identity = identity
         responderCount = rows.count
+        supportedPIDBitmaps = rows
     }
 
     public var advancedCapabilities: AdapterCapabilities? { nil }

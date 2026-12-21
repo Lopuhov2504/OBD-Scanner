@@ -592,7 +592,7 @@ struct ProfessionalWorkspaceView: View {
                       systemImage: "checkmark.shield")
             }
             .buttonStyle(.bordered)
-            .disabled(!obd.isConnected || adapterInspectionRunning)
+            .disabled(!obd.isConnected || obd.isWorking || adapterInspectionRunning)
             if !adapterInspection.isEmpty {
                 Text(adapterInspection)
                     .font(.system(size: 12, design: .monospaced))

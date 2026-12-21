@@ -861,31 +861,21 @@ final class OBDService: ObservableObject {
     /// Read-only adapter inspection through the existing serialized BLE/Wi-Fi channel.
     /// This does not claim support for advanced ECU commands or alter ELM settings.
     func inspectProfessionalAdapter() async throws -> String {
-        try await exclusive {
-            let identity = try await command("ATI", timeout: 5)
-            let protocolCode = try await command("ATDPN", timeout: 5)
-            let protocolDescription = try await command("ATDP", timeout: 5)
-            func singleLine(_ raw: String) -> String {
-                raw.replacingOccurrences(of: "\r", with: " ")
-                    .replacingOccurrences(of: "\n", with: " ")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isConnected, !isWorking else { throw OBDError.notConnected }
+        stopLive()
+        isWorking = true
+        defer { isWorking = false }
+        return try await exclusive {
+            let id = sessionID
+            guard let evidence = standardOBDEvidence, evidence.sessionID == id else {
+                throw OBDError.notConnected
             }
-            let observation = try AdapterIdentityObservation(identityReply: identity, protocolReply: protocolCode)
-            let selected = observation.protocolObservation
-            let family = observation.family == .unknown ? "Не определено" : observation.family.rawValue
-            let width = selected.selectedProtocol.identifierBits.map { "\($0)-bit" } ?? "не подтверждено"
-            let selection = selected.automaticallySelected ? "автоматический" : "не отмечен как автоматический"
-            guard let evidence = standardOBDEvidence,
-                  evidence.isCurrent(sessionID, observation: selected) else {
-                disconnect()
-                throw OBDError.message("Протокол изменился. Подключитесь снова.")
-            }
-            let freshReply = try await command("0100", timeout: 8)
-            let probe = try StandardAdapterProbe(identity: observation, initial: evidence,
-                sessionID: sessionID, supportedPIDReply: freshReply)
-            let assessment = StandardAdapterCompatibility.assess(probe)
-            let standardStatus = "повторный Mode 01 подтверждён; строк ответа: \(probe.responderCount)\n\(assessment.summary)"
-            return "Адаптер: \(observation.identity)\nСемейство по ответу: \(family)\nПротокол: \(singleLine(protocolDescription))\nКод протокола: \(selected.selectedProtocol.rawValue)\nСтандартная OBD-II: \(standardStatus)\nВыбор: \(selection)\nCAN-адресация: \(width)\nРасширенная диагностика: не подтверждена"
+            let result = try await AdapterCapabilityInspection.run(initial: evidence,
+                sessionIsCurrent: { self.sessionID == id && self.isConnected },
+                invalidate: { if self.sessionID == id { self.disconnect() } }) { command in
+                    try await self.command(command, timeout: 8)
+                }
+            return result.summary
         }
     }
 
