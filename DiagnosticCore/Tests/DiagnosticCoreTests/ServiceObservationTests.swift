@@ -70,6 +70,27 @@ final class ServiceObservationTests: XCTestCase {
         } catch { XCTAssertTrue(invalidated) }
     }
 
+    func testOnlyCommonPIDsWhenRespondersDisagree() async throws {
+        let initial = StandardOBDSessionEvidence(sessionID: UUID(), observation: try ELMProtocolObservation(reply: "6"))
+        var log = [String]()
+        let item = try await ServiceObservation.capture(initial: initial, current: { true }, invalidate: { XCTFail() },
+            send: { cmd in
+                log.append(cmd)
+                return ["ATDPN":"6","0100":"410088180001\r410008008000","0105":"41055A\r41055A"][cmd] ?? "?"
+            })
+        XCTAssertEqual(log, ["ATDPN","0100","0105","ATDPN"])
+        XCTAssertTrue(item.restrictedToCommonSupport)
+        XCTAssertEqual(item.values, [5:50])
+        XCTAssertTrue(try item.text().contains("общими параметрами"))
+    }
+
+    func testDisjointMasksCannotProduceMeasurements() async throws {
+        do {
+            _ = try await read(UUID(), "6", overrides: ["0100":"410008000000\r410080000000"])
+            XCTFail("No shared PID")
+        } catch ServiceObservation.Failure.missing {}
+    }
+
     func testPayloadDiffIsLocalAndBounded() throws {
         let diff = try ConfigurationDifference(before:"01 aa\n03", after:"01FF04")
         XCTAssertEqual(diff.changed,[1,2])

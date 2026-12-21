@@ -8,6 +8,7 @@ public struct ServiceObservation {
     public let time: Date
     public let values: [UInt8: Double]
     public let unavailable: [UInt8]
+    public let restrictedToCommonSupport: Bool
 
     private static let fields: [(UInt8,String,String)] = [
         (1,"Check Engine (0 выкл., 1 вкл.)",""), (5,"Охлаждающая жидкость","°C"),
@@ -44,10 +45,23 @@ public struct ServiceObservation {
                 throw Failure.changed
             }
         }
+        var restricted = false
         func read(_ pid: UInt8) async throws -> [UInt8] {
             let raw = try await request(String(format: "01%02X", Int(pid)))
             let rows = try LegacyOBDExchange.decodeStandardHeaderless(body: raw, pid: pid)
-            guard let first = rows.first, rows.allSatisfy({ $0 == first }) else { throw Failure.ambiguous }
+            guard let first = rows.first else { throw Failure.missing }
+            if !rows.allSatisfy({ $0 == first }) {
+                // A bitmap can be intersected without assigning an address.
+                // Conflicting measurements must never be merged or averaged.
+                guard pid == 0 || pid == 32 || pid == 64 else { throw Failure.ambiguous }
+                restricted = true
+                var common = first
+                for row in rows.dropFirst() {
+                    guard row.count == common.count else { throw Failure.ambiguous }
+                    for i in common.indices { common[i] &= row[i] }
+                }
+                return common
+            }
             return first
         }
         try await check()
@@ -70,7 +84,7 @@ public struct ServiceObservation {
         try await check()
         guard !values.isEmpty else { throw Failure.missing }
         return Self(session: initial.sessionID, protocolCode: proto.rawValue, time: Date(),
-                    values: values, unavailable: unavailable)
+                    values: values, unavailable: unavailable, restrictedToCommonSupport: restricted)
     }
 
     public func text(previous: Self? = nil) throws -> String {
@@ -86,6 +100,9 @@ public struct ServiceObservation {
             }
             let first = previous.map { format($0.values[pid]) + " → " } ?? ""
             rows.append(name + " · " + first + format(values[pid]))
+        }
+        if restrictedToCommonSupport || previous?.restrictedToCommonSupport == true {
+            rows.append("Получены разные маски PID. Опрос ограничен общими параметрами ответивших блоков.")
         }
         if !unavailable.isEmpty { rows.append("Нет однозначного ответа: " + unavailable.map { String(format: "%02X", Int($0)) }.joined(separator: ", ")) }
         rows.append("Стандартные параметры. Состояние конкретного ЭБУ и результат процедуры не определены.")
