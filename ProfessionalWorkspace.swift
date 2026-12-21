@@ -41,6 +41,14 @@ struct ProfessionalWorkspaceView: View {
         }
     }
 
+    private var generationOptions: [ReferenceGeneration] {
+        ReferenceGenerationIndex.generations(brand: brand, model: model)
+    }
+
+    private var yearOptions: [Int] {
+        ReferenceGenerationIndex.referenceYears(brand: brand, model: model, code: generation)
+    }
+
     private var profileReady: Bool {
         !brand.isEmpty && !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -183,15 +191,49 @@ struct ProfessionalWorkspaceView: View {
                     generation = ""
                     year = ""
                 }
+            if !generationOptions.isEmpty {
+                Menu {
+                    ForEach(generationOptions) { item in
+                        Button("\(item.code) · \(item.firstReferenceYear)–\(item.lastReferenceYear)") {
+                            if generation != item.code {
+                                generation = item.code
+                                year = ""
+                            }
+                        }
+                    }
+                } label: {
+                    HStack {
+                        Text(generation.isEmpty ? "Выбрать поколение" : generation)
+                        Spacer()
+                        Image(systemName: "chevron.down")
+                    }.proField()
+                }
+                .tint(Theme.accent)
+            }
+            if !yearOptions.isEmpty {
+                Menu {
+                    ForEach(yearOptions.reversed(), id: \.self) { item in
+                        Button(String(item)) { year = String(item) }
+                    }
+                } label: {
+                    HStack {
+                        Text(year.isEmpty ? "Выбрать справочный год" : year)
+                        Spacer()
+                        Image(systemName: "chevron.down")
+                    }.proField()
+                }
+                .tint(Theme.accent)
+            }
             HStack {
                 TextField("Поколение / кузов", text: $generation)
                     .proField()
+                    .onChange(of: generation) { _ in year = "" }
                 TextField("Год", text: $year)
                     .keyboardType(.numberPad)
                     .proField()
                     .frame(maxWidth: 100)
             }
-            Text("Начальный справочник моделей. Год и поколение указываются вручную; наличие модели в списке не подтверждает совместимость с ECU.")
+            Text("Справочные поколения и годы доступны для части моделей. Диапазоны не являются полным перечнем модельных годов для всех рынков. Можно ввести данные вручную; совместимость с ECU не подтверждена.")
                 .font(.caption)
                 .foregroundStyle(Theme.text2)
         }
