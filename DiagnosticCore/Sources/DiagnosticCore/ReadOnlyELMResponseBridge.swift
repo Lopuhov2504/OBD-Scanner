@@ -6,6 +6,7 @@ import Foundation
 public struct ReadOnlyELMResponseBridge {
     private var discovery = ECUDiscoverySession()
     private var expectedResponseAddress: UInt32?
+    private var activeRoute: VerifiedECURoute?
 
     public init() {}
 
@@ -13,12 +14,14 @@ public struct ReadOnlyELMResponseBridge {
     /// The transport must already have been validated by AdvancedDiagnosticGate.
     public mutating func begin(request: DiagnosticRequest, route: VerifiedECURoute,
                                adapter: AdapterCapabilities?, now: TimeInterval) throws {
+        guard expectedResponseAddress == nil else { throw BridgeError.requestAlreadyActive }
         try AdvancedDiagnosticGate.validate(adapter: adapter, route: route)
         guard request.responseAddress == route.responseCANID else {
             throw BridgeError.responseAddressMismatch
         }
         try discovery.beginRead(request, now: now)
         expectedResponseAddress = route.responseCANID
+        activeRoute = route
     }
 
     /// The ELM transport must return a complete, prompt-terminated response.
@@ -38,7 +41,10 @@ public struct ReadOnlyELMResponseBridge {
                 break
             }
         }
-        if result != nil { expectedResponseAddress = nil }
+        if result != nil {
+            expectedResponseAddress = nil
+            activeRoute = nil
+        }
         return result
     }
 
@@ -47,6 +53,7 @@ public struct ReadOnlyELMResponseBridge {
         let expired = discovery.expire(now: now)
         if let address = expectedResponseAddress, expired.contains(address) {
             expectedResponseAddress = nil
+            activeRoute = nil
         }
         return expired
     }
@@ -54,12 +61,14 @@ public struct ReadOnlyELMResponseBridge {
     public mutating func cancel() {
         discovery.cancel()
         expectedResponseAddress = nil
+        activeRoute = nil
     }
 
     public var state: ECUDiscoveryState { discovery.state }
 }
 
 public enum BridgeError: Error, Equatable {
+    case requestAlreadyActive
     case responseAddressMismatch
     case noActiveRequest
     case unexpectedCANIdentifier
