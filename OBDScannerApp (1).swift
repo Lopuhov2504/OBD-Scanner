@@ -879,6 +879,29 @@ final class OBDService: ObservableObject {
         }
     }
 
+    /// Bounded user-initiated standard stability check, no automatic replay.
+    func checkAdapterStability(progress: (Int, Int) -> Void) async throws -> String {
+        guard isConnected, !isWorking else { throw OBDError.notConnected }
+        stopLive()
+        isWorking = true
+        defer { isWorking = false }
+        let report = try await exclusive {
+            let id = sessionID
+            guard let evidence = standardOBDEvidence, evidence.sessionID == id else {
+                throw OBDError.notConnected
+            }
+            return try await AdapterStabilityCheck.run(initial: evidence,
+                sessionIsCurrent: { self.sessionID == id && self.isConnected },
+                now: { ProcessInfo.processInfo.systemUptime },
+                pause: { try await Task.sleep(nanoseconds: 1_000_000_000) },
+                invalidate: { if self.sessionID == id { self.disconnect() } },
+                progress: progress) { command in
+                    try await self.command(command, timeout: 8)
+                }
+        }
+        return report.summary
+    }
+
     /// User-initiated standard ECU responder inventory, not factory ECU discovery.
     func discoverStandardECUs() async throws {
         guard isConnected, !isWorking else { throw OBDError.notConnected }

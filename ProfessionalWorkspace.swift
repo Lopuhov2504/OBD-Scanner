@@ -41,6 +41,9 @@ struct ProfessionalWorkspaceView: View {
     @State private var discoveryRunning = false
     @State private var discoveryError = ""
     @State private var adapterInspectionRunning = false
+    @State private var stabilityRunning = false
+    @State private var stabilityResult = ""
+    @State private var stabilityProgress = ""
     @State private var showBrandSelector = false
     @State private var showModelSelector = false
     @State private var modelSearch = ""
@@ -599,6 +602,29 @@ struct ProfessionalWorkspaceView: View {
                     .foregroundStyle(Theme.text2)
                     .textSelection(.enabled)
             }
+            Button {
+                stabilityRunning = true
+                stabilityResult = ""
+                stabilityProgress = "0 / 10"
+                Task {
+                    do {
+                        stabilityResult = try await obd.checkAdapterStability { done, total in
+                            stabilityProgress = "\(done) / \(total)"
+                        }
+                    } catch { stabilityResult = "Тест завершён: \(error.localizedDescription)" }
+                    stabilityRunning = false
+                }
+            } label: {
+                Label(stabilityRunning ? "Тест связи · " + stabilityProgress : "Проверить стабильность (10 запросов)",
+                      systemImage: "waveform.path.ecg")
+            }
+            .buttonStyle(.bordered)
+            .disabled(!obd.isConnected || obd.isWorking || stabilityRunning)
+            if !stabilityResult.isEmpty {
+                Text(stabilityResult).font(.caption).foregroundStyle(Theme.text2).textSelection(.enabled)
+            }
+            Text("Короткий тест выполняйте на стоящем автомобиле. Длительные испытания выполняются отдельно.")
+                .font(.caption).foregroundStyle(Theme.text2)
             Text("Подключение BLE / Wi-Fi и стандартная OBD-II диагностика доступны на вкладке «Гараж» после возврата.")
                 .font(.caption)
                 .foregroundStyle(Theme.text2)
