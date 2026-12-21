@@ -1712,6 +1712,7 @@ struct ConnectView: View {
     @State private var showWiFi = false
     @State private var showBluetooth = false
     @State private var showVehicles = false
+    @State private var showProfessional = false
 
     init(selectedTab: Binding<AppTab>) {
         _selectedTab = selectedTab
@@ -1743,6 +1744,22 @@ struct ConnectView: View {
                     ScrollView {
                         VStack(spacing: 16) {
                             hero
+                            Button { showProfessional = true } label: {
+                                HStack(spacing: 11) {
+                                    Image(systemName: "square.stack.3d.up.fill")
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("Профессиональная диагностика").font(.system(size: 16, weight: .bold))
+                                        Text("Марка → модель → блок управления").font(.system(size: 11))
+                                    }
+                                    Spacer()
+                                    Image(systemName: "arrow.right.circle.fill")
+                                }
+                                .foregroundStyle(.white)
+                                .padding(16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 16))
+                            }
+                            .accessibilityIdentifier("professional-workspace")
                             connectionPanel
                             if obd.isConnected && obd.vin.count == 17 { VehicleShowcase(vin: obd.vin) }
                             dashboardPanel
@@ -1768,6 +1785,9 @@ struct ConnectView: View {
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showVehicles) {
                 GarageView()
+            }
+            .sheet(isPresented: $showProfessional) {
+                ProfessionalWorkspaceView()
             }
         }
     }
