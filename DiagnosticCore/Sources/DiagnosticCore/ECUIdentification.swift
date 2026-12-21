@@ -14,10 +14,11 @@ public struct ECUIdentificationSpec: Equatable, Identifiable {
     public let field: Field
     public let did: UInt16
     public let evidence: String
+    public let encoding: ECUIdentifierEncoding
 
     public init(id: String, scope: VehicleDiagnosticScope, family: VehicleECUFamily,
                 route: VerifiedECURoute, protocolValue: ELMProtocol, field: Field,
-                did: UInt16, evidence: String) {
+                did: UInt16, evidence: String, encoding: ECUIdentifierEncoding = .ascii) {
         self.id = id
         self.scope = scope
         self.family = family
@@ -26,6 +27,7 @@ public struct ECUIdentificationSpec: Equatable, Identifiable {
         self.field = field
         self.did = did
         self.evidence = evidence
+        self.encoding = encoding
     }
 }
 
@@ -105,13 +107,7 @@ public enum ECUIdentificationReader {
         guard sessionIsCurrent() else { throw ECUIdentificationError.sessionChanged }
         switch result {
         case .positive(let bytes):
-            let value = Array(bytes.dropFirst(2))
-            guard (1...128).contains(value.count), value.allSatisfy({ (32...126).contains($0) }),
-                  let text = String(bytes: value, encoding: .ascii),
-                  !text.trimmingCharacters(in: .whitespaces).isEmpty else {
-                throw ECUIdentificationError.invalidIdentifier
-            }
-            return .text(text.trimmingCharacters(in: .whitespaces))
+            return .text(try spec.encoding.decode(Array(bytes.dropFirst(2))))
         case .negative(let code): return .negative(code)
         case .timedOut: return .timedOut
         }
