@@ -29,7 +29,7 @@ public struct ECURouteEvidenceRecord: Equatable, Identifiable {
 public enum ECURouteEvidenceError: Error, Equatable { case invalidRecord, duplicateID, ambiguousAddress }
 
 public struct ECURouteEvidenceIndex {
-    public static let brands = ["Alfa Romeo", "Fiat", "Lancia", "Abarth", "Dodge", "Chrysler", "Jeep", "Peugeot", "Citroën"]
+    public static let brands = ReferenceVehicleIndex.brands
     public let records: [ECURouteEvidenceRecord]
     public init(records: [ECURouteEvidenceRecord]) throws {
         var ids = Set<String>()
