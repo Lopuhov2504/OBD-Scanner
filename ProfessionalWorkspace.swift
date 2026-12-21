@@ -711,6 +711,17 @@ struct ProfessionalWorkspaceView: View {
             Text("Ссылки на ECU в документах: \(DocumentedECUIndex.entries.count)")
             Text("Подтверждённые соответствия ECU + протокол: \(summary.documentedECUCount)")
             Text("Проверено на автомобилях: \(summary.vehicleTestedCount)")
+            DisclosureGroup("Покрытие заводских ECU по маркам") {
+                ForEach(ECUFactoryCoverage.current, id: \.brand) { row in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(row.brand).font(.subheadline.bold())
+                        Text("Ссылки на блоки: \(row.componentReferences) · маршруты: \(row.routeReferences) · идентификаторы: \(row.identificationSpecifications)")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Text("Справочные данные не разрешают заводской опрос. Аппаратное подтверждение отсутствует.")
+                    .foregroundStyle(Theme.warn)
+            }
             Text("Количество справочных записей не равно подтверждённой диагностической совместимости.")
                 .foregroundStyle(Theme.warn)
         }
