@@ -1,3 +1,4 @@
+import DiagnosticCore
 //
 //  OBDScannerApp.swift
 //  Диагностика автомобиля через OBD-II (ELM327) для iPhone
@@ -774,8 +775,12 @@ final class OBDService: ObservableObject {
             failConnect("Получен слишком длинный ответ адаптера. Подключитесь снова.", id: sessionID)
             return
         }
-        if let prompt = buffer.firstIndex(of: ">") {
-            let resp = String(buffer[..<prompt])
+        if let reply = ELMTransportReply(buffer: buffer) {
+            guard !reply.hasUnexpectedTrailingData else {
+                failConnect("Получен неоднозначный ответ адаптера. Подключитесь снова.", id: sessionID)
+                return
+            }
+            let resp = reply.body
             buffer = ""
             let oneLine = resp.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
             addLog("← \(oneLine.trimmingCharacters(in: .whitespaces))")
