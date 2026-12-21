@@ -146,4 +146,22 @@ final class ReadOnlyELMResponseBridgeTests: XCTestCase {
             XCTAssertEqual($0 as? BridgeError, .unexpectedCANIdentifier)
         }
     }
+    func testELMCommandReplyRejectsAdapterNoData() throws {
+        var bridge = ReadOnlyELMResponseBridge()
+        try bridge.begin(request: request(), route: route, adapter: adapter, now: 0)
+        XCTAssertThrowsError(try bridge.receiveELMCommandReply(
+            "NO DATA\\r>", expectedCommand: "22F190", now: 0.5)) {
+            XCTAssertEqual($0 as? CANTextParseError, .adapterError)
+        }
+    }
+
+    func testELMCommandReplyRejectsUnexpectedSecondPrompt() throws {
+        var bridge = ReadOnlyELMResponseBridge()
+        try bridge.begin(request: request(), route: route, adapter: adapter, now: 0)
+        XCTAssertThrowsError(try bridge.receiveELMCommandReply(
+            "7E8 05 62 F1 90 41 42 00 00>>",
+            expectedCommand: "22F190", now: 0.5)) {
+            XCTAssertEqual($0 as? TranscriptNormalizationError, .unexpectedTrailingData)
+        }
+    }
 }
