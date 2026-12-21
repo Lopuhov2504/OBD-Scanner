@@ -44,3 +44,6 @@ Session-scoped standard adapter assessment for reported ELM327/Vgate/OBDLink fam
 
 ## 2.33–2.36
 Opt-in single reconnect after an established idle transport closes. No replay, no reconnect during live polling or pending diagnostic operations, no retry after initialization failure or command timeout. User disconnect cancels pending recovery. Two-second delay is a conservative local policy; BLE peripheral availability and Wi-Fi reachability require physical tests. Tests cover eligibility. Physical acceptance pending; push CI produces unsigned IPA.
+
+## 2.37–2.40
+Combined strict classic-CAN capture validator checks address direction, first/consecutive frame sizing, flow-control permission, block size, separation and configured deadlines. Network observations bind nominal standard CAN rate and identifier width to a session and named network; do not identify HS/MS physical wiring or authorize switching. Synthetic tests only. Physical flow-control transmission, actual bus timing, additional network access and hardware validation remain open.
