@@ -102,4 +102,37 @@ final class StandardAcceptanceTests: XCTestCase {
         let data = Data(#"{"Results":[{"Make_Name":"RAM","Model_Name":"1500"},{"Make_Name":"RAM","Model_Name":"RAM 1500"}]}"#.utf8)
         XCTAssertEqual(try OnlineVehicleCatalog.decode(data, make: "RAM", year: 2020).count, 1)
     }
+
+    private func archivedScan(_ evidence: [String: Any]? = nil) throws -> Data {
+        var entry: [String: Any] = [
+            "id": "00000000-0000-0000-0000-000000000001",
+            "capturedAt": 120.0,
+            "report": ["protocolCode": "4", "responders": [], "headerlessReplyCount": 2] as [String: Any]
+        ]
+        if let evidence { entry["evidence"] = evidence }
+        return try JSONSerialization.data(withJSONObject: ["version": 1, "entries": [entry]] as [String: Any])
+    }
+
+    func testPreUpgradeArchivePreservesOriginalScan() throws {
+        let baseline = try ECUDiscoveryHistory(data: archivedScan())
+        let old = try XCTUnwrap(baseline.entries.first)
+        XCTAssertNil(old.evidence)
+        XCTAssertEqual(old.report.headerlessReplyCount, 2)
+        XCTAssertEqual(old.capturedAt, Date(timeIntervalSinceReferenceDate: 120))
+        let restored = try ECUDiscoveryHistory(data: baseline.encoded())
+        XCTAssertEqual(restored.entries, baseline.entries)
+    }
+
+    func testRejectsCorruptArchivedMeasurements() throws {
+        let valid: [String: Any] = ["inspected":true, "requested":10, "completed":10, "passed":true, "mean":12.5]
+        let accepted = try ECUDiscoveryHistory(data: archivedScan(valid))
+        XCTAssertEqual(accepted.entries.first?.evidence?.passed, true)
+        let changes: [[String:Any]] = [["requested":0], ["requested":301], ["completed":9],
+            ["completed":11], ["mean":-1.0], ["requested":NSNull()], ["mean":NSNull()]]
+        for change in changes {
+            let invalid = valid.merging(change) { _, value in value }
+            let bytes = try archivedScan(invalid)
+            XCTAssertThrowsError(try ECUDiscoveryHistory(data: bytes))
+        }
+    }
 }
