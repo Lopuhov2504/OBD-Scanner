@@ -28,7 +28,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UILaunchStoryboardName: LaunchScreen
         MARKETING_VERSION: "1.1.5"
-        CURRENT_PROJECT_VERSION: "7"
+        CURRENT_PROJECT_VERSION: "8"
         INFOPLIST_KEY_CFBundleDisplayName: "OBD Scanner"
         INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: "Bluetooth нужен для подключения к совместимому OBD-II адаптеру."
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Локальная сеть нужна для подключения к Wi-Fi OBD-II адаптеру."

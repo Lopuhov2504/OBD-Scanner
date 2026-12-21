@@ -1,4 +1,5 @@
 import SwiftUI
+import CryptoKit
 import Foundation
 import DiagnosticCore
 
@@ -993,6 +994,20 @@ struct ProfessionalServiceCenter: View {
     @State private var outcome = ""
     @State private var notes = ""
     @State private var identityText = ""
+    @State private var calibration: CalibrationRecord?
+    @State private var storedRecord: CalibrationRecord?
+    @State private var confirmSave = false
+    @State private var confirmDelete = false
+    @State private var capturedKey: String?
+    private var vehicleKey: String? {
+        guard obd.isConnected, let vin = try? VINCatalogLookup.normalizedVIN(obd.vin), Set(vin).count > 1 else { return nil }
+        return "professional.cal.v1." + SHA256.hash(data: Data(vin.utf8)).map { String(format: "%02x", Int($0)) }.joined()
+    }
+    private var difference: String? {
+        guard let calibration, let storedRecord, let capturedKey, capturedKey == vehicleKey,
+              calibration.time > storedRecord.time else { return nil }
+        return (try? calibration.comparison(with: storedRecord)) ?? "Протоколы различаются. Сравнение недоступно."
+    }
 
     private enum ServiceArea: String, CaseIterable {
         case identity = "Идентификация ЭБУ"
@@ -1018,7 +1033,10 @@ struct ProfessionalServiceCenter: View {
 
     private var report: String {
         var lines = [section.rawValue, section.detail]
-        if section == .identity && !identityText.isEmpty { lines.append(identityText) }
+        if section == .identity && !identityText.isEmpty {
+            lines.append(identityText)
+            if let difference { lines.append(difference) }
+        }
         if section.offline { lines.append(outcome) }
         else if let first, first.session == obd.sessionID, obd.isConnected {
             if let latest, let result = try? latest.text(previous: first) { lines.append(result) }
@@ -1039,19 +1057,39 @@ struct ProfessionalServiceCenter: View {
                     Button("Прочитать идентификаторы OBD-II") {
                         let id = obd.sessionID
                         running = true; identityText = ""; message = ""
+                        calibration = nil; storedRecord = nil; capturedKey = nil
+                        let key = vehicleKey
                         Task { @MainActor in
                             defer { running = false }
                             guard id == obd.sessionID, obd.isConnected else { return }
                             obd.stopLive()
                             do {
-                                let result = try await obd.readCalibrationInfo()
-                                guard id == obd.sessionID, obd.isConnected else { return }
-                                identityText = result.map { $0.title + " · " + $0.value }.joined(separator: "\n")
-                                if result.isEmpty { message = "Нет подтверждённых идентификаторов OBD-II." }
+                                if let proto = obd.observedStandardProtocolCode,
+                                   ELMProtocol(rawValue: proto)?.isStandardOBDCAN == true {
+                                    let item = try await obd.readCANCalibrationRecord()
+                                    guard id == obd.sessionID, obd.isConnected, key == vehicleKey else { return }
+                                    calibration = item
+                                    capturedKey = key
+                                    identityText = ["04","06","0A"].map { code in
+                                        let label = code == "04" ? "CAL ID" : (code == "06" ? "CVN" : "Имя блока")
+                                        let values = item.groups[code]?.joined(separator: ", ") ?? "нет подтверждённого ответа"
+                                        return label + " · " + values
+                                    }.joined(separator: "\n")
+                                    if let key, let data = UserDefaults.standard.data(forKey: key) {
+                                        do { storedRecord = try CalibrationRecord.restore(data) }
+                                        catch { message = "Сохранённая запись повреждена. Сравнение пропущено." }
+                                    }
+                                } else {
+                                    let result = try await obd.readCalibrationInfo()
+                                    guard id == obd.sessionID, obd.isConnected else { return }
+                                    identityText = result.map { $0.title + " · " + $0.value }.joined(separator: "\n")
+                                    if result.isEmpty { message = "Нет подтверждённых идентификаторов OBD-II." }
+                                }
                             } catch { message = "Не удалось прочитать идентификаторы." }
                         }
                     }.disabled(!obd.isConnected || obd.isWorking || running)
                     if !identityText.isEmpty { Text(identityText).font(.footnote).textSelection(.enabled) }
+                    if calibration != nil { calibrationPanel }
                 }
                 if section == .maintenance {
                     NavigationLink("Проверить мониторы готовности") { ReadinessView() }
@@ -1068,12 +1106,50 @@ struct ProfessionalServiceCenter: View {
         .navigationTitle("Сервис Professional")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: section) { _ in
+            calibration = nil; storedRecord = nil; capturedKey = nil
             first = nil; latest = nil; identityText = ""; notes = ""; original = ""; revised = ""; outcome = ""; message = ""
         }
         .onChange(of: obd.sessionID) { _ in
+            calibration = nil; storedRecord = nil; capturedKey = nil
             first = nil; latest = nil; identityText = ""
             if !section.offline { message = "Сеанс изменился. Сделайте новый замер."; notes = "" }
         }
+    }
+
+    private var calibrationPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let key = capturedKey, key == vehicleKey, let current = calibration {
+                if let storedRecord {
+                    Text("Сохранено · " + storedRecord.time.formatted(date: .abbreviated, time: .standard))
+                    if let difference { Text(difference).textSelection(.enabled) }
+                }
+                Text("Сохраняется на iPhone для повторного сравнения по VIN. В отчёт может входить идентификатор калибровки.")
+                    .foregroundStyle(Theme.text2)
+                Button(storedRecord == nil ? "Сохранить для сравнения" : "Заменить исходную запись") { confirmSave = true }
+                    .confirmationDialog("Сохранить текущие идентификаторы вместо предыдущих?", isPresented: $confirmSave, titleVisibility: .visible) {
+                        Button("Сохранить") {
+                            guard key == vehicleKey, capturedKey == key, current == calibration,
+                                  let bytes = try? JSONEncoder().encode(current) else { return }
+                            UserDefaults.standard.set(bytes, forKey: key)
+                            storedRecord = current
+                            message = "Запись сохранена на iPhone."
+                        }
+                        Button("Отмена", role: .cancel) {}
+                    }
+                if storedRecord != nil {
+                    Button("Удалить сохранённую запись", role: .destructive) { confirmDelete = true }
+                        .confirmationDialog("Удалить запись этого автомобиля?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                            Button("Удалить", role: .destructive) {
+                                guard key == vehicleKey, capturedKey == key else { return }
+                                UserDefaults.standard.removeObject(forKey: key)
+                                storedRecord = nil
+                                message = ""
+                            }
+                            Button("Отмена", role: .cancel) {}
+                        }
+                }
+            } else { Text("Для сохранения и сравнения нужен VIN текущего подключения.") }
+        }.font(.footnote).proCard()
     }
 
     private var comparison: some View {
@@ -1119,7 +1195,7 @@ struct ProfessionalServiceCenter: View {
             if let sample = first, sample.session == obd.sessionID, obd.isConnected {
                 Text((try? (latest ?? sample).text(previous: latest == nil ? nil : sample)) ?? "Повторите замер")
                     .font(.footnote).textSelection(.enabled)
-                Button("Начать заново") { first = nil; latest = nil; identityText = ""; message = "" }.disabled(running)
+                Button("Начать заново") { first = nil; latest = nil; message = "" }.disabled(running)
             }
         }.proCard()
     }

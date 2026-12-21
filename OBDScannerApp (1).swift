@@ -3457,6 +3457,40 @@ extension OBDService {
         }
     }
 
+    func readCANCalibrationRecord() async throws -> CalibrationRecord {
+        guard isConnected, !isWorking, let initial = standardOBDEvidence,
+              initial.sessionID == sessionID, initial.observation.selectedProtocol.isStandardOBDCAN else {
+            throw OBDError.notConnected
+        }
+        stopLive()
+        isWorking = true
+        defer { isWorking = false }
+        let id = sessionID
+        return try await exclusive {
+            @MainActor func checkProtocol() async throws {
+                let raw = try await self.command("ATDPN", timeout: 5)
+                guard self.isConnected, self.sessionID == id,
+                      let actual = try? ELMProtocolObservation(reply: raw),
+                      initial.isCurrent(id, observation: actual) else {
+                    if self.sessionID == id { self.disconnect() }
+                    throw OBDError.notConnected
+                }
+            }
+            try await checkProtocol()
+            var groups = [String:[String]]()
+            for pid: UInt8 in [4,6,10] {
+                try Task.checkCancellation()
+                let key = String(format: "%02X", Int(pid))
+                let raw = try await self.command("09" + key, timeout: 6)
+                if let values = try? CalibrationRecord.decodeCAN(pid: pid, responses: self.payloads(from: raw)) {
+                    groups[key] = values
+                }
+            }
+            try await checkProtocol()
+            return try CalibrationRecord(time: Date(), protocolCode: initial.observation.selectedProtocol.rawValue, groups: groups)
+        }
+    }
+
     func readCalibrationInfo() async throws -> [InfoItem] {
         guard isConnected else { throw OBDError.notConnected }
         return try await exclusive { () async throws -> [InfoItem] in
