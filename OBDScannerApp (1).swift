@@ -875,7 +875,13 @@ final class OBDService: ObservableObject {
                 invalidate: { if self.sessionID == id { self.disconnect() } }) { command in
                     try await self.command(command, timeout: 8)
                 }
-            return result.summary
+            let vendor = try await STNProtocolInspection.run(initial: evidence,
+                family: result.assessment.family,
+                sessionIsCurrent: { self.sessionID == id && self.isConnected },
+                invalidate: { if self.sessionID == id { self.disconnect() } }) { command in
+                    try await self.command(command, timeout: 5)
+                }
+            return result.summary + (vendor.map { "\n" + $0.summary } ?? "")
         }
     }
 

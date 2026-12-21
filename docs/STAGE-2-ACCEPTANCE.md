@@ -62,3 +62,6 @@ Receiver-side ISO-TP controller generates a bounded CTS flow-control action afte
 
 ## Closing work within 2.45–2.48
 Added selectable 10/300-request standard OBD stability check, periodic protocol checks every 30 requests, stop control (current prompt must complete or timeout), report sharing, and synthetic regression tests. This measures application-level reply latency only. Physical 300-request runs must be performed on the user's actual adapters. All later stages remain frozen. No physical acceptance result has been recorded.
+
+## Closing work within 2.39–2.45: OBDLink/STN vendor protocol observation
+Added documented STN standard K-line, HS-CAN and MS-CAN preset metadata from OBDLink FRPM F section 8.6 (https://www.scantool.net/scantool/downloads/682/obdlink_frpm_f.pdf). Live adapter inspection optionally queries STPR and STPBRR only for reported OBDLink/STN identities. Mismatched known preset or bitrate invalidates the session; no unsupported vendor commands on generic/Vgate identities. Reported speed is not an analyzer measurement. No physical bus switching is enabled. Manual PDF screenshot endpoint unavailable; table text used. Hardware-specific K-line and extra network acceptance remain open. No changes to later stages.
