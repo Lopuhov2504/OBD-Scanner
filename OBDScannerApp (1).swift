@@ -833,9 +833,8 @@ final class OBDService: ObservableObject {
     }
 
     // MARK: Professional read-only transport
-    // Stage 2 must establish capabilities and configure addressing on the
-    // current connection before this path can transmit. No synthetic routes
-    // or adapter capabilities are used in production.
+    // Production stays fail-closed until independently verified routes and
+    // session-bound hardware evidence exist. Adapter identity is not evidence.
     private let professionalRoutes = VerifiedECURouteCatalog.empty
     private var professionalAdapterCapabilities: AdapterCapabilities? { nil }
 
@@ -844,23 +843,28 @@ final class OBDService: ObservableObject {
             guard let route = professionalRoutes.routes.first(where: { $0.id == routeID }) else {
                 throw ReadOnlyELMExchangeError.routeNotRegistered
             }
-            // Fail closed until live header configuration and adapter verification
-            // are implemented. The current standard OBD session is not verified.
             let capabilities = professionalAdapterCapabilities
             try AdvancedDiagnosticGate.validate(adapter: capabilities, route: route)
-            let request = DiagnosticRequest(responseAddress: route.responseCANID,
-                service: 0x22, payload: [UInt8(did >> 8), UInt8(did & 0xFF)])
-            return try await ReadOnlyELMExchange.execute(
-                request: request, route: route, catalog: professionalRoutes,
-                adapter: capabilities, now: { ProcessInfo.processInfo.systemUptime }) { commandText in
-                    // command() returns only after handleIncoming observed a valid
-                    // prompt, with no trailing non-whitespace in the received buffer.
-                    let body = try await self.command(commandText, timeout: request.timeoutSeconds)
-                    guard let reply = ELMTransportReply(buffer: body + ">") else {
-                        throw ReadOnlyELMExchangeError.incompleteResponse
-                    }
-                    return reply
-                }
+            let id = sessionID
+            let observed = try ELMProtocolObservation(reply: await command("ATDPN"))
+            let plan = try ELMConfigurationPlan(observation: observed, route: route,
+                catalog: professionalRoutes, adapter: capabilities)
+
+            // Do not resume generic polling with modified adapter settings.
+            // Reconnection runs initialize() and resets the adapter. A replacement
+            // session must never be disconnected by an older operation.
+            defer {
+                if sessionID == id { disconnect() }
+            }
+            try await ELMConfigurationExecutor.execute(plan: plan,
+                sessionIsCurrent: { self.sessionID == id },
+                send: { commandText in try await self.command(commandText) },
+                invalidate: { if self.sessionID == id { self.disconnect() } })
+
+            // CAF0 requires explicit ISO-TP framing and verified flow control.
+            // The existing exchange sends unframed UDS; do not transmit it here.
+            // Legacy ISO9141/KWP also requires a separate verified transport.
+            throw OBDError.message("Расширенный обмен требует проверки формата кадров и управления потоком на оборудовании.")
         }
     }
 
@@ -921,7 +925,7 @@ final class OBDService: ObservableObject {
         _ = try await command("ATZ", timeout: 8)
         for c in ["ATE0", "ATL0", "ATS0", "ATH0", "ATSP0"] {
             let response = try await command(c)
-            guard response.uppercased().components(separatedBy: .whitespacesAndNewlines).contains("OK") else {
+            guard (try? ELMConfigurationPlan.validateAcknowledgement(response, command: c)) != nil else {
                 throw OBDError.message("Адаптер не подтвердил команду \(c). Проверьте совместимость ELM327.")
             }
         }
