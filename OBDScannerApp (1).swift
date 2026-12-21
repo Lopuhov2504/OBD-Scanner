@@ -1457,7 +1457,16 @@ struct RootView: View {
                 case .errors: DiagnosticsView()
                 case .live: LiveDataView()
                 case .service: ServiceHomeView()
-                case .garage: ConnectView(selectedTab: $tab)
+                case .garage:
+                    #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("--screenshot-professional") {
+                        ProfessionalWorkspaceView()
+                    } else {
+                        ConnectView(selectedTab: $tab)
+                    }
+                    #else
+                    ConnectView(selectedTab: $tab)
+                    #endif
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
