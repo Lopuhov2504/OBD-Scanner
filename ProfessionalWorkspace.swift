@@ -152,7 +152,9 @@ struct ProfessionalWorkspaceView: View {
                     .font(.subheadline)
                     .foregroundStyle(Theme.text2)
             }
-            ForEach(ProCatalog.families, id: \.1) { title, _, icon in
+            ForEach(ProCatalog.families, id: \.1) { family in
+                let title = family.0
+                let icon = family.2
                 Button {
                     selectedECU = title
                 } label: {
