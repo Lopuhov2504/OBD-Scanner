@@ -4,7 +4,7 @@ import Foundation
 /// not proof that a document or adapter has been independently validated.
 public struct ECUIdentificationSpec: Equatable, Identifiable {
     public enum Field: String, CaseIterable {
-        case partNumber, softwareVersion, hardwareVersion
+        case manufacturer, model, partNumber, softwareVersion, hardwareVersion
     }
     public let id: String
     public let scope: VehicleDiagnosticScope
