@@ -15,8 +15,8 @@ final class ReadOnlyELMExchangeTests: XCTestCase {
         let catalog = try VerifiedECURouteCatalog(routes: [route])
         let result = try await ReadOnlyELMExchange.execute(request: request(),
             route: route, catalog: catalog, adapter: adapter, now: { 0 }) { command in
-                XCTAssertEqual(command, "22F190")
-                return try XCTUnwrap(ELMTransportReply(buffer: "22F190\r7E8 05 62 F1 90 41 42 00 00\r>"))
+                XCTAssertEqual(command, "0322F190")
+                return try XCTUnwrap(ELMTransportReply(buffer: "0322F190\r7E8 05 62 F1 90 41 42 00 00\r>"))
             }
         XCTAssertEqual(result, .positive([0xF1, 0x90, 0x41, 0x42]))
     }
@@ -71,5 +71,22 @@ final class ReadOnlyELMExchangeTests: XCTestCase {
                 return try XCTUnwrap(ELMTransportReply(buffer: "7E8 05 62 F1 90 41 42 00 00>"))
             }
         XCTAssertEqual(result, .timedOut)
+    }
+
+    func testExtendedAddressRawFrame() async throws {
+        let extended = VerifiedECURoute(id: "extended", brand: "Example", model: "Prototype",
+            requestCANID: 0x18DA10F1, responseCANID: 0x18DAF110, evidence: "synthetic fixture only")
+        let capabilities = AdapterCapabilities(supportsCAN: true, supportsExtendedCAN: true,
+            supportsISO15765FlowControl: true, receivesCANIdentifiers: true,
+            canSelectRequestHeader: true)
+        let request = DiagnosticRequest(responseAddress: extended.responseCANID,
+            service: 0x22, payload: [0xF1, 0x90])
+        let result = try await ReadOnlyELMExchange.execute(request: request,
+            route: extended, catalog: VerifiedECURouteCatalog(routes: [extended]),
+            adapter: capabilities, now: { 0 }) { command in
+                XCTAssertEqual(command, "0322F190")
+                return try XCTUnwrap(ELMTransportReply(buffer: "18DAF110 05 62 F1 90 41 42 00 00>"))
+            }
+        XCTAssertEqual(result, .positive([0xF1, 0x90, 0x41, 0x42]))
     }
 }

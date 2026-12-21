@@ -7,7 +7,8 @@ public enum ReadOnlyELMExchangeError: Error, Equatable {
 }
 
 /// Executes one read-only UDS DID request on an already configured, independently
-/// verified CAN transport. The injected transport owns header setup and serialization.
+/// verified raw CAN transport (CAF0). The injected transport owns header setup,
+/// serialization and independently verified receive-side flow control.
 /// No arbitrary commands, adapter configuration or write services are exposed here.
 public enum ReadOnlyELMExchange {
     public static func execute(
@@ -30,7 +31,9 @@ public enum ReadOnlyELMExchange {
         try bridge.begin(request: request, route: route, adapter: adapter, now: now())
         defer { bridge.cancel() }
         try Task.checkCancellation()
-        let command = ([request.service] + request.payload)
+        // Classic ISO-TP single frame, normal addressing: PCI length + UDS bytes.
+        // No padding is assumed; adapter-specific padding requires hardware evidence.
+        let command = ([UInt8(1 + request.payload.count), request.service] + request.payload)
             .map { String(format: "%02X", Int($0)) }.joined()
         let reply = try await send(command)
         try Task.checkCancellation()
