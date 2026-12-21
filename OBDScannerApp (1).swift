@@ -867,6 +867,22 @@ final class OBDService: ObservableObject {
         return result
     }
 
+    func serviceObservation() async throws -> ServiceObservation {
+        guard isConnected, !isWorking, let initial = standardOBDEvidence, initial.sessionID == sessionID else {
+            throw OBDError.notConnected
+        }
+        stopLive()
+        isWorking = true
+        defer { isWorking = false }
+        let id = sessionID
+        return try await exclusive {
+            try await ServiceObservation.capture(initial: initial,
+                current: { self.sessionID == id && self.isConnected },
+                invalidate: { if self.sessionID == id { self.disconnect() } },
+                send: { try await self.command($0, timeout: 6) })
+        }
+    }
+
     /// Read-only adapter inspection through the existing serialized BLE/Wi-Fi channel.
     /// This does not claim support for advanced ECU commands or alter ELM settings.
     func inspectProfessionalAdapter() async throws -> String {
@@ -4600,6 +4616,7 @@ struct ServiceHomeView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         ScreenTitle(text: "Сервис")
+                        ServiceTile(title: "Сервис Professional", subtitle: "Замеры OBD-II, сравнение конфигураций и отчёты", icon: "waveform.path.ecg") { ProfessionalServiceCenter() }
                         if !obd.isConnected { NeedConnection() }
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
                             ServiceTile(title: "Готовность к техосмотру", subtitle: "Мониторы систем выбросов", icon: "checkmark.shield") { ReadinessView() }

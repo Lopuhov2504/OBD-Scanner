@@ -96,6 +96,9 @@ struct ProfessionalWorkspaceView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header
+                    NavigationLink { ProfessionalServiceCenter() } label: {
+                        Label("Сервис Professional", systemImage: "waveform.path.ecg").proCard()
+                    }
                     vinCard
                     profileCard
                     powertrainCard
@@ -976,4 +979,148 @@ private struct ProfessionalCardModifier: ViewModifier {
 private extension View {
     func proField() -> some View { modifier(ProfessionalFieldModifier()) }
     func proCard() -> some View { modifier(ProfessionalCardModifier()) }
+}
+
+struct ProfessionalServiceCenter: View {
+    @EnvironmentObject private var obd: OBDService
+    @State private var section = ServiceArea.identity
+    @State private var first: ServiceObservation?
+    @State private var latest: ServiceObservation?
+    @State private var message = ""
+    @State private var running = false
+    @State private var original = ""
+    @State private var revised = ""
+    @State private var outcome = ""
+    @State private var notes = ""
+    @State private var identityText = ""
+
+    private enum ServiceArea: String, CaseIterable {
+        case identity = "Идентификация ЭБУ"
+        case config = "Кодирование и конфигурация"
+        case hidden = "Скрытые функции"
+        case tests = "Активные тесты"
+        case maintenance = "Сервисные процедуры"
+        case transmission = "Адаптация АКПП"
+        case proxi = "PROXI Alignment"
+        var detail: String {
+            switch self {
+            case .identity: return "Чтение стандартных идентификаторов калибровок, CVN и имени блока, если они доступны. Заводской паспорт не подтверждён."
+            case .config: return "Сравнение двух выгрузок одного блока в одинаковом формате. Запись кодировок недоступна."
+            case .hidden: return "Сравните данные до и после изменения внешним инструментом. Назначение различий и активация опций не определяются."
+            case .tests: return "Измерения до и после внешнего теста. Управление исполнительными механизмами отключено."
+            case .maintenance: return "Проверка мониторов выбросов и сравнение замеров при обслуживании. Сервисные сбросы не выполняются."
+            case .transmission: return "Сравнение стандартных параметров двигателя. Данные адаптаций TCM не читаются. Сброс и обучение отключены."
+            case .proxi: return "Локальное сравнение двух выгрузок PROXI из одного источника. Проверка структуры и синхронизация блоков недоступны."
+            }
+        }
+        var offline: Bool { self == .config || self == .hidden || self == .proxi }
+    }
+
+    private var report: String {
+        var lines = [section.rawValue, section.detail]
+        if section == .identity && !identityText.isEmpty { lines.append(identityText) }
+        if section.offline { lines.append(outcome) }
+        else if let first, first.session == obd.sessionID, obd.isConnected {
+            if let latest, let result = try? latest.text(previous: first) { lines.append(result) }
+            else if let result = try? first.text() { lines.append(result) }
+        }
+        if !notes.isEmpty { lines.append("Заметки пользователя\n" + notes) }
+        return lines.joined(separator: "\n\n")
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Picker("Раздел", selection: $section) {
+                    ForEach(ServiceArea.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
+                }.pickerStyle(.menu).disabled(running).proField()
+                Text(section.detail).font(.subheadline).foregroundStyle(Theme.text2)
+                if section == .identity {
+                    Button("Прочитать идентификаторы OBD-II") {
+                        let id = obd.sessionID
+                        running = true; identityText = ""; message = ""
+                        Task { @MainActor in
+                            defer { running = false }
+                            guard id == obd.sessionID, obd.isConnected else { return }
+                            obd.stopLive()
+                            do {
+                                let result = try await obd.readCalibrationInfo()
+                                guard id == obd.sessionID, obd.isConnected else { return }
+                                identityText = result.map { $0.title + " · " + $0.value }.joined(separator: "\n")
+                                if result.isEmpty { message = "Нет подтверждённых идентификаторов OBD-II." }
+                            } catch { message = "Не удалось прочитать идентификаторы." }
+                        }
+                    }.disabled(!obd.isConnected || obd.isWorking || running)
+                    if !identityText.isEmpty { Text(identityText).font(.footnote).textSelection(.enabled) }
+                }
+                if section == .maintenance {
+                    NavigationLink("Проверить мониторы готовности") { ReadinessView() }
+                }
+                if section.offline { comparison } else { observations }
+                if !message.isEmpty { Text(message).font(.caption).foregroundStyle(Theme.warn) }
+                TextField("Заметки для отчёта", text: $notes, axis: .vertical).proField()
+                if section.offline ? !outcome.isEmpty : ((first != nil || !identityText.isEmpty) && obd.isConnected) {
+                    ShareLink(item: report) { Label("Поделиться отчётом", systemImage: "square.and.arrow.up") }
+                }
+            }.padding(18)
+        }
+        .background(AppBackground())
+        .navigationTitle("Сервис Professional")
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: section) { _ in
+            first = nil; latest = nil; identityText = ""; notes = ""; original = ""; revised = ""; outcome = ""; message = ""
+        }
+        .onChange(of: obd.sessionID) { _ in
+            first = nil; latest = nil; identityText = ""
+            if !section.offline { message = "Сеанс изменился. Сделайте новый замер."; notes = "" }
+        }
+    }
+
+    private var comparison: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("HEX · до 4096 байт. В отчёт попадут только количество и позиции различий и ваши заметки.").font(.caption)
+            TextField("Исходные данные", text: $original, axis: .vertical)
+                .lineLimit(2...5).proField().onChange(of: original) { _ in outcome = ""; message = "" }
+            TextField("Повторная выгрузка", text: $revised, axis: .vertical)
+                .lineLimit(2...5).proField().onChange(of: revised) { _ in outcome = ""; message = "" }
+            Button("Сравнить локально") {
+                do { outcome = try ConfigurationDifference(before: original, after: revised).text; message = "" }
+                catch ConfigurationDifference.Failure.length { message = "Длина выгрузок различается. Проверьте формат." }
+                catch { message = "Введите пары шестнадцатеричных цифр без префиксов, с пробелами или слитно." }
+            }.buttonStyle(.borderedProminent)
+            if !outcome.isEmpty { Text(outcome).font(.footnote).textSelection(.enabled) }
+        }.autocorrectionDisabled().proCard()
+    }
+
+    private var observations: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Два замера в одном подключении").font(.headline)
+            Text("Только чтение на стоящем автомобиле. Опрос датчиков в реальном времени будет остановлен.").font(.caption)
+            if !obd.isConnected { Text("Подключите адаптер во вкладке «Авто».").foregroundStyle(Theme.warn) }
+            Button(first == nil ? "Первый замер" : "Повторить и сравнить") {
+                let id = obd.sessionID
+                message = ""; running = true; latest = nil
+                Task { @MainActor in
+                    defer { running = false }
+                    guard id == obd.sessionID else { return }
+                    do {
+                        let sample = try await obd.serviceObservation()
+                        guard sample.session == obd.sessionID, obd.isConnected else { return }
+                        if let first {
+                            _ = try sample.text(previous: first)
+                            latest = sample
+                        } else { first = sample }
+                    } catch {
+                        message = "Замер не получен. Проверьте соединение и однозначность ответов OBD-II."
+                    }
+                }
+            }.buttonStyle(.borderedProminent).disabled(!obd.isConnected || obd.isWorking || running)
+            if running { ProgressView() }
+            if let sample = first, sample.session == obd.sessionID, obd.isConnected {
+                Text((try? (latest ?? sample).text(previous: latest == nil ? nil : sample)) ?? "Повторите замер")
+                    .font(.footnote).textSelection(.enabled)
+                Button("Начать заново") { first = nil; latest = nil; identityText = ""; message = "" }.disabled(running)
+            }
+        }.proCard()
+    }
 }
