@@ -1,11 +1,17 @@
 name: iOS build and real simulator screenshots
 on:
   push:
-    branches: [main]
+    branches: [main, develop/professional]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  diagnostic-core-tests:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run read-only UDS decoder tests
+        run: swift test --package-path DiagnosticCore
   build-device:
     runs-on: macos-15
     timeout-minutes: 30
