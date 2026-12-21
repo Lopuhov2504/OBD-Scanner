@@ -1,4 +1,5 @@
 import SwiftUI
+import Foundation
 import DiagnosticCore
 
 // Professional workspace is a navigation and planning surface, not an ECU command executor.
@@ -40,6 +41,11 @@ struct ProfessionalWorkspaceView: View {
     @State private var showBrandSelector = false
     @State private var showModelSelector = false
     @State private var modelSearch = ""
+    @State private var vinInput = ""
+    @State private var vinSuggestion: VINVehicleSuggestion?
+    @State private var vinStatus = ""
+    @State private var vinLoading = false
+    @State private var confirmVINLookup = false
 
     private var filteredBrands: [String] {
         let q = brandSearch.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -77,6 +83,7 @@ struct ProfessionalWorkspaceView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header
+                    vinCard
                     profileCard
                     powertrainCard
                     ecusCard
@@ -89,10 +96,13 @@ struct ProfessionalWorkspaceView: View {
             }
             .background(AppBackground())
             .toolbar(.hidden, for: .navigationBar)
-            .onChange(of: brand) { _ in clearPowertrain() }
-            .onChange(of: model) { _ in clearPowertrain() }
-            .onChange(of: generation) { _ in clearPowertrain() }
-            .onChange(of: year) { _ in clearPowertrain() }
+            .confirmationDialog("Передать VIN в сервис NHTSA vPIC?",
+                isPresented: $confirmVINLookup, titleVisibility: .visible) {
+                Button("Расшифровать VIN") { Task { await lookupVIN() } }
+                Button("Отмена", role: .cancel) {}
+            } message: {
+                Text("Для определения марки, модели и года VIN будет отправлен по HTTPS во внешний справочник. Это не опрос ECU.")
+            }
             .sheet(isPresented: $showBrandSelector) {
                 NavigationStack {
                     List {
@@ -103,6 +113,7 @@ struct ProfessionalWorkspaceView: View {
                                     model = ""
                                     generation = ""
                                     year = ""
+                                    clearPowertrain()
                                 }
                                 showBrandSelector = false
                                 brandSearch = ""
@@ -133,6 +144,7 @@ struct ProfessionalWorkspaceView: View {
                                     model = entry.model
                                     generation = ""
                                     year = ""
+                                    clearPowertrain()
                                 }
                                 showModelSelector = false
                                 modelSearch = ""
@@ -182,6 +194,84 @@ struct ProfessionalWorkspaceView: View {
         }
     }
 
+    private func setYear(_ value: String) {
+        if year != value {
+            year = value
+            clearPowertrain()
+        }
+    }
+
+    private var vinCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Определение автомобиля по VIN", systemImage: "barcode")
+                .font(.headline)
+            TextField("VIN (17 символов)", text: $vinInput)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+                .proField()
+                .disabled(vinLoading)
+                .onChange(of: vinInput) { _ in
+                    vinSuggestion = nil
+                    vinStatus = ""
+                }
+            if obd.isConnected, (try? VINCatalogLookup.normalizedVIN(obd.vin)) != nil {
+                Button("Взять VIN из автомобиля") { vinInput = obd.vin }
+                    .buttonStyle(.bordered)
+                    .disabled(vinLoading)
+            }
+            Button { confirmVINLookup = true } label: {
+                Label(vinLoading ? "Определение…" : "Определить по VIN", systemImage: "magnifyingglass")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.accent)
+            .disabled(vinLoading || (try? VINCatalogLookup.normalizedVIN(vinInput)) == nil)
+            if let suggestion = vinSuggestion {
+                Text("\(suggestion.reportedMake) · \(suggestion.model) · \(suggestion.modelYear)")
+                    .font(.subheadline.bold())
+                Button("Применить к профилю") {
+                    brand = suggestion.brand
+                    model = suggestion.model
+                    generation = ""
+                    year = String(suggestion.modelYear)
+                    clearPowertrain()
+                    vinSuggestion = nil
+                    vinStatus = "Профиль обновлён. Поколение и двигатель выберите отдельно."
+                }
+                .buttonStyle(.bordered)
+            }
+            if !vinStatus.isEmpty {
+                Text(vinStatus).font(.caption).foregroundStyle(Theme.text2)
+            }
+            Text("Справочник NHTSA vPIC может не распознавать автомобили отдельных рынков. Поколение, двигатель и ECU не определяются по предположению.")
+                .font(.caption).foregroundStyle(Theme.text2)
+        }.proCard()
+    }
+
+    @MainActor private func lookupVIN() async {
+        guard !vinLoading, let vin = try? VINCatalogLookup.normalizedVIN(vinInput) else { return }
+        vinLoading = true
+        vinSuggestion = nil
+        vinStatus = ""
+        defer { vinLoading = false }
+        do {
+            var components = URLComponents(string: "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/\(vin)")
+            components?.queryItems = [URLQueryItem(name: "format", value: "json")]
+            guard let url = components?.url else { throw VINLookupError.invalidVIN }
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 20
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw URLError(.badServerResponse)
+            }
+            try Task.checkCancellation()
+            guard (try? VINCatalogLookup.normalizedVIN(vinInput)) == vin else { return }
+            vinSuggestion = try VINCatalogLookup.decode(data)
+            vinStatus = "Проверьте найденную модель перед применением."
+        } catch {
+            vinStatus = "Не удалось однозначно определить модель из каталога. Проверьте VIN, интернет или заполните профиль вручную."
+        }
+    }
+
     private var profileCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             label("01", "Профиль автомобиля")
@@ -211,13 +301,17 @@ struct ProfessionalWorkspaceView: View {
             .buttonStyle(.bordered)
             .tint(Theme.accent)
             .disabled(brand.isEmpty)
-            TextField("Другая модель (вручную)", text: $model)
+            TextField("Другая модель (вручную)", text: Binding(
+                get: { model }, set: { value in
+                    if model != value {
+                        model = value
+                        generation = ""
+                        year = ""
+                        clearPowertrain()
+                    }
+                }))
                 .textInputAutocapitalization(.words)
                 .proField()
-                .onChange(of: model) { _ in
-                    generation = ""
-                    year = ""
-                }
             if !generationOptions.isEmpty {
                 Menu {
                     ForEach(generationOptions) { item in
@@ -225,6 +319,7 @@ struct ProfessionalWorkspaceView: View {
                             if generation != item.code {
                                 generation = item.code
                                 year = ""
+                                clearPowertrain()
                             }
                         }
                     }
@@ -240,7 +335,7 @@ struct ProfessionalWorkspaceView: View {
             if !yearOptions.isEmpty {
                 Menu {
                     ForEach(yearOptions.reversed(), id: \.self) { item in
-                        Button(String(item)) { year = String(item) }
+                        Button(String(item)) { setYear(String(item)) }
                     }
                 } label: {
                     HStack {
@@ -252,10 +347,16 @@ struct ProfessionalWorkspaceView: View {
                 .tint(Theme.accent)
             }
             HStack {
-                TextField("Поколение / кузов", text: $generation)
+                TextField("Поколение / кузов", text: Binding(
+                    get: { generation }, set: { value in
+                        if generation != value {
+                            generation = value
+                            year = ""
+                            clearPowertrain()
+                        }
+                    }))
                     .proField()
-                    .onChange(of: generation) { _ in year = "" }
-                TextField("Год", text: $year)
+                TextField("Год", text: Binding(get: { year }, set: { setYear($0) }))
                     .keyboardType(.numberPad)
                     .proField()
                     .frame(maxWidth: 100)
