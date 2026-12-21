@@ -32,3 +32,10 @@ The advanced production route registry remains empty. No claim of full ECU scan,
 - 4.13 scoped result snapshot preserving missing, positive, negative and timeout states independently.
 - 4.14 separate hardware version, manufacturer and model accessors and synthetic multi-field regression tests.
 These are software foundations; real factory identification requires independently verified routes, DIDs, encoding and adapter hardware. No production factory commands enabled. CI and physical acceptance not claimed here.
+
+## 4.15–4.18 increments
+- 4.15 standard observed CAN transport label per responding address, distinct from unknown factory application protocol.
+- 4.16 offline exact-scope network/gateway reference model; production references empty, no switching or gateway bypass.
+- 4.17 actual standard scan phase events and indeterminate progress UI (not invented percentages).
+- 4.18 one bounded retry with 250 ms delay for explicit NO DATA only, including optional command echo. No retry on malformed data or transport timeout. This is a functional broadcast retry, not a targeted retry of unverified factory blocks.
+CI and physical acceptance remain pending for this increment.

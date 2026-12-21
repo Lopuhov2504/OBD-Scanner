@@ -41,6 +41,15 @@ public enum StandardECUDiscoveryError: Error, Equatable {
 /// Standard emissions-related Mode 01 PID 00 only. No address sweep,
 /// physical requests, inferred ECU names, factory commands, or writes.
 public enum StandardECUDiscovery {
+    /// Only a complete, unambiguous NO DATA reply permits a repeat.
+    static func isExplicitNoData(_ raw: String) -> Bool {
+        var lines = raw.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
+            .filter { !$0.isEmpty }
+        if lines.first?.filter({ !$0.isWhitespace }) == "0100" { lines.removeFirst() }
+        return lines == ["NO DATA"]
+    }
+
     public static func parseCAN(_ body: String, observation: ELMProtocolObservation) throws -> StandardECUDiscoveryReport {
         guard let bits = observation.selectedProtocol.identifierBits else {
             throw StandardECUDiscoveryError.unsupportedProtocol
@@ -125,8 +134,9 @@ public enum StandardECUDiscovery {
             // Retry only an explicit adapter NO DATA prompt, once. Never retry
             // malformed frames, a lost session, or transport timeouts.
             let raw: String
-            if first.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "NO DATA" {
+            if isExplicitNoData(first) {
                 progress(.retrying)
+                try await Task.sleep(nanoseconds: 250_000_000)
                 raw = try await checked("0100")
             } else { raw = first }
             // Restore the exact application's normal headerless format before
