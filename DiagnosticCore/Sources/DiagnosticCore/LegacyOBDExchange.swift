@@ -38,7 +38,7 @@ public enum LegacyOBDExchange {
             .filter { !$0.isEmpty }
         if lines.first == expected { lines.removeFirst() }
         if lines == ["NODATA"] { throw LegacyOBDExchangeError.noData }
-        guard !lines.isEmpty else { throw LegacyOBDExchangeError.malformedReply }
+        guard !lines.isEmpty, lines.count <= 256 else { throw LegacyOBDExchangeError.malformedReply }
         return try lines.map { line in
             guard line.utf8.count == (length + 2) * 2,
                   line.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) })

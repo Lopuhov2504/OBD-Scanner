@@ -2,6 +2,7 @@ import Foundation
 
 /// Evidence of a fresh standard Mode 01 exchange, not advanced adapter validation.
 public struct StandardAdapterProbe: Equatable {
+    public let sessionID: UUID
     public let identity: AdapterIdentityObservation
     public let responderCount: Int
 
@@ -22,6 +23,7 @@ public struct StandardAdapterProbe: Equatable {
             let parsingObservation = try ELMProtocolObservation(reply: "3")
             rows = try LegacyOBDExchange.decode(body: supportedPIDReply, pid: 0, observation: parsingObservation)
         }
+        self.sessionID = sessionID
         self.identity = identity
         responderCount = rows.count
     }

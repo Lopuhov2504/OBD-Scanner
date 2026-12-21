@@ -9,7 +9,7 @@ public struct AdapterSessionAssessment: Equatable {
     public let responseLines: Int
 
     public init(probe: StandardAdapterProbe, session: StandardOBDSessionEvidence) throws {
-        guard session.isCurrent(session.sessionID, observation: probe.identity.protocolObservation),
+        guard session.isCurrent(probe.sessionID, observation: probe.identity.protocolObservation),
               probe.responderCount > 0 else { throw ELMConfigurationExecutionError.sessionChanged }
         sessionID = session.sessionID
         family = probe.identity.family

@@ -35,3 +35,9 @@ Do not test advanced requests on an unverified route. Keep vehicle stationary, u
 
 ## 2.25–2.28 software increment
 Session-scoped standard adapter assessment for reported ELM327/Vgate/OBDLink families; no inferred advanced capabilities. Offline ISO-TP flow-window validation with block size, wait limit and monotonic STmin checks; does not transmit flow-control frames or prove adapter timing. Three WAIT frames allowed as a conservative local capture policy, not a universal vehicle requirement. Hardware acceptance remains pending.
+
+## 2.29–2.32 software increment
+- 2.29 configurable offline first-response, inter-frame and total capture deadlines using monotonic timestamps; no claim of real CAN timing enforcement.
+- 2.30/2.32 exact variant/network/protocol/session address planning from documented references, no automatic bus switching or command execution; production records remain empty.
+- 2.31 offline ISO9141 three-byte header/checksum and addressed KWP frame validation, plus bounded standard legacy reply rows. Not a physical K-line initialization driver.
+- Corrected adapter probe session binding so a probe from a replaced connection cannot be relabeled as current. Synthetic regression tests. Physical hardware and exact manufacturer timing/network data remain required. Stage 4 changes preserved.
