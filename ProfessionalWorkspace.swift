@@ -37,6 +37,8 @@ struct ProfessionalWorkspaceView: View {
     @AppStorage("pro.vehicle.powertrainReference") private var powertrainReference = ""
     @State private var brandSearch = ""
     @State private var adapterInspection = ""
+    @State private var discoveryRunning = false
+    @State private var discoveryError = ""
     @State private var adapterInspectionRunning = false
     @State private var showBrandSelector = false
     @State private var showModelSelector = false
@@ -92,6 +94,7 @@ struct ProfessionalWorkspaceView: View {
                     powertrainCard
                     ecusCard
                     connectionCard
+                    discoveryCard
                     catalogCoverageCard
                     limitationCard
                 }
@@ -600,6 +603,53 @@ struct ProfessionalWorkspaceView: View {
                 .foregroundStyle(Theme.text2)
         }
         .proCard()
+    }
+
+    private var discoveryCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            label("05", "Обнаружение ответивших ECU")
+            Text("Стандартный OBD-II · чтение поддерживаемых PID. Выполняйте на стоящем автомобиле.")
+                .font(.caption).foregroundStyle(Theme.text2)
+            Button {
+                discoveryRunning = true
+                discoveryError = ""
+                Task {
+                    do { try await obd.discoverStandardECUs() }
+                    catch { discoveryError = error.localizedDescription }
+                    discoveryRunning = false
+                }
+            } label: {
+                Label(discoveryRunning ? "Опрос…" : "Обнаружить ECU", systemImage: "waveform.path")
+            }
+            .buttonStyle(.borderedProminent).tint(Theme.accent)
+            .disabled(!obd.isConnected || obd.isWorking || discoveryRunning)
+            if let report = obd.ecuDiscoveryReport, obd.isConnected {
+                Text("Протокол ELM: \(report.protocolCode)")
+                    .font(.caption).foregroundStyle(Theme.text2)
+                if let count = report.headerlessReplyCount {
+                    Text("Получено строк ответа: \(count). Адреса и число отдельных блоков не подтверждены.")
+                        .font(.caption).foregroundStyle(Theme.warn)
+                } else {
+                    Text("Ответившие адреса OBD-II: \(report.responders.count)")
+                        .font(.subheadline.bold()).foregroundStyle(Theme.ok)
+                    ForEach(report.responders) { row in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("CAN \(row.address) · \(row.identifierBits)-bit")
+                                .font(.headline)
+                            Text("PID 01–20: " + row.supportedPIDs.map { String(format: "%02X", Int($0)) }.joined(separator: " "))
+                                .font(.system(size: 12, design: .monospaced))
+                            Text("Назначение и заводской протокол блока не определены.")
+                                .font(.caption).foregroundStyle(Theme.text2)
+                        }.proField()
+                    }
+                }
+            }
+            if !discoveryError.isEmpty {
+                Text(discoveryError).font(.caption).foregroundStyle(Theme.warn)
+            }
+            Text("Результат не является списком всех установленных блоков. ABS, SRS, BCM и другие заводские системы требуют подтверждённых маршрутов.")
+                .font(.caption).foregroundStyle(Theme.text2)
+        }.proCard()
     }
 
     private var catalogCoverageCard: some View {

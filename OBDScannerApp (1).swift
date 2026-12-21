@@ -593,6 +593,7 @@ final class OBDService: ObservableObject {
     @Published var liveSamples: [LiveSample] = []
     @Published var freezeFrame: [FreezeFrameItem] = []
     @Published var supportedOBDPIDs: [OBDPIDCapability] = []
+    @Published private(set) var ecuDiscoveryReport: StandardECUDiscoveryReport?
 
     @Published private(set) var linkKind: LinkKind?
     private var transport: OBDTransport?
@@ -726,6 +727,7 @@ final class OBDService: ObservableObject {
         linkKind = nil
         isCAN = false
         standardOBDEvidence = nil
+        ecuDiscoveryReport = nil
         protocolName = ""
         connectedAdapterName = ""
         vin = ""
@@ -849,6 +851,26 @@ final class OBDService: ObservableObject {
             let standardStatus = "повторный Mode 01 подтверждён; строк ответа: \(probe.responderCount)"
             return "Адаптер: \(observation.identity)\nСемейство по ответу: \(family)\nПротокол: \(singleLine(protocolDescription))\nКод протокола: \(selected.selectedProtocol.rawValue)\nСтандартная OBD-II: \(standardStatus)\nВыбор: \(selection)\nCAN-адресация: \(width)\nРасширенная диагностика: не подтверждена"
         }
+    }
+
+    /// User-initiated standard ECU responder inventory, not factory ECU discovery.
+    func discoverStandardECUs() async throws {
+        guard isConnected, !isWorking else { throw OBDError.notConnected }
+        stopLive()
+        isWorking = true
+        defer { isWorking = false }
+        ecuDiscoveryReport = nil
+        let report = try await exclusive {
+            let id = sessionID
+            guard let evidence = standardOBDEvidence, evidence.sessionID == id else {
+                throw OBDError.notConnected
+            }
+            return try await StandardECUDiscovery.run(initial: evidence, sessionID: id,
+                sessionIsCurrent: { self.sessionID == id && self.isConnected },
+                send: { text in try await self.command(text, timeout: 8) },
+                invalidate: { if self.sessionID == id { self.disconnect() } })
+        }
+        ecuDiscoveryReport = report
     }
 
     // MARK: Professional read-only transport
