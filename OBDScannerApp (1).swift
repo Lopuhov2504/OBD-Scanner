@@ -1674,13 +1674,27 @@ struct VehicleShowcase: View {
                 ZStack {
                     Color(hex: 0x171010)
                     if jeep || example {
-                        Image("GrandCherokeeHero")
-                            .resizable().scaledToFill()
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .clipped()
+                        ZStack {
+                            // Extend the dark background on screens whose aspect ratio
+                            // differs from the original artwork, without cropping the car.
+                            Image("GrandCherokeeHero")
+                                .resizable()
+                                .interpolation(.high)
+                                .scaledToFill()
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .clipped()
+                                .blur(radius: 24)
+                                .opacity(0.45)
+                            Image("GrandCherokeeHero")
+                                .resizable()
+                                .interpolation(.high)
+                                .scaledToFit()
+                                .frame(width: geo.size.width, height: geo.size.height)
+                        }
+                        .clipped()
                     } else if let imageURL {
                         AsyncImage(url: imageURL) { phase in
-                            if let image = phase.image { image.resizable().scaledToFit() }
+                            if let image = phase.image { image.resizable().interpolation(.high).scaledToFit() }
                             else { fallbackCar }
                         }
                     } else {
@@ -1812,7 +1826,7 @@ struct VehicleShowcase: View {
             URLQueryItem(name: "gsrlimit", value: "30"),
             URLQueryItem(name: "prop", value: "imageinfo"),
             URLQueryItem(name: "iiprop", value: "url"),
-            URLQueryItem(name: "iiurlwidth", value: "1200"),
+            URLQueryItem(name: "iiurlwidth", value: "1800"),
             URLQueryItem(name: "format", value: "json")
         ]
 
