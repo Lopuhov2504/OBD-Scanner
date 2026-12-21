@@ -116,10 +116,25 @@ struct DiagnosticScanRecord: Identifiable, Codable {
     let vin: String
     let milOn: Bool
     let codes: [DiagnosticCodeRecord]
+    var confirmedModes: [UInt8]? = nil
+    var complete: Bool { Set(confirmedModes ?? []) == Set<UInt8>([3,7,10]) }
+    var coverage: String {
+        guard let confirmedModes else { return "Старая запись · охват режимов неизвестен" }
+        return "Ответы OBD-II · " + confirmedModes.map { String(format: "%02X", Int($0)) }.joined(separator: ", ")
+    }
+
+    var snapshot: DiagnosticReview.Snapshot {
+        let kinds: [(UInt8, DTCKind)] = [(3,.stored),(7,.pending),(10,.permanent)]
+        var data = [UInt8:Set<String>]()
+        for (mode, kind) in kinds where confirmedModes?.contains(mode) == true {
+            data[mode] = Set(codes.filter { $0.kind == kind }.map(\.code))
+        }
+        return .init(vin: vin, date: date, mil: milOn, data: data)
+    }
 
     var issueCount: Int { codes.count }
     var summary: String {
-        codes.isEmpty ? "Ошибок не обнаружено" : codes.map(\.code).joined(separator: ", ")
+        codes.isEmpty ? "В полученных ответах нет кодов" : codes.map(\.code).joined(separator: ", ")
     }
 }
 
@@ -1042,13 +1057,6 @@ final class OBDService: ObservableObject {
         return result
     }
 
-    private func decodeDTC(_ a: UInt8, _ b: UInt8) -> String {
-        let letters = ["P", "C", "B", "U"]
-        let letter = letters[Int(a >> 6)]
-        let digit = (a >> 4) & 0x03
-        let n1 = a & 0x0F
-        return letter + String(digit) + String(n1, radix: 16, uppercase: true) + String(format: "%02X", b)
-    }
 
     // MARK: Инициализация
 
@@ -1105,28 +1113,17 @@ final class OBDService: ObservableObject {
 
     private func readCodes(mode: UInt8, timeout: Double = 8) async throws -> [String] {
         let raw = try await command(String(format: "%02X", mode), timeout: timeout)
-        let responses = payloads(from: raw).filter { $0.first == mode + 0x40 }
-        guard !responses.isEmpty else {
-            throw OBDError.message("Нет подтверждённого ответа на запрос \(String(format: "%02X", mode)).")
+        do {
+            return try DiagnosticReview.codes(mode: mode, can: isCAN, payloads: payloads(from: raw))
+        } catch {
+            throw OBDError.message("Режим \(String(format: "%02X", mode)) не вернул полный однозначный ответ.")
         }
-        var result: [String] = []
-        for p in responses {
-            var data = Array(p.dropFirst())
-            if isCAN, !data.isEmpty { data.removeFirst() } // байт «количество ошибок»
-            var i = 0
-            while i + 1 < data.count {
-                let a = data[i], b = data[i + 1]
-                i += 2
-                if a == 0 && b == 0 { continue }
-                let code = decodeDTC(a, b)
-                if !result.contains(code) { result.append(code) }
-            }
-        }
-        return result
     }
 
     func scanCodes() async {
-        guard isConnected else { return }
+        guard isConnected, !isWorking else { return }
+        hasScanned = false
+        codes = []
         stopLive()
         isWorking = true
         lastError = nil
@@ -1164,7 +1161,8 @@ final class OBDService: ObservableObject {
                     date: Date(),
                     vin: vin,
                     milOn: milOn,
-                    codes: found.map { DiagnosticCodeRecord(code: $0.code, kind: $0.kind) }
+                    codes: found.map { DiagnosticCodeRecord(code: $0.code, kind: $0.kind) },
+                    confirmedModes: [UInt8(3)] + (pending == nil ? [] : [7]) + (permanent == nil ? [] : [10])
                 )
                 scanHistory.insert(record, at: 0)
                 if scanHistory.count > 50 { scanHistory = Array(scanHistory.prefix(50)) }
@@ -1189,7 +1187,8 @@ final class OBDService: ObservableObject {
                     codes = []
                     milOn = false
                     reportedCount = 0
-                    infoMessage = "Ошибки стёрты. Если причина не устранена, они вернутся после поездки."
+                    hasScanned = false
+                    infoMessage = "Получен ответ на сброс. Повторите опрос для проверки кодов."
                 } else {
                     lastError = "Блок управления не подтвердил стирание. Включите зажигание и заглушите двигатель."
                 }
@@ -2785,19 +2784,21 @@ struct DiagnosticsView: View {
                 Label("История появится после первого успешного сканирования", systemImage: "clock")
                     .font(.footnote).foregroundStyle(Theme.text2).card()
             } else {
+                DiagnosticComparisonCard(records: obd.scanHistory)
                 ForEach(obd.scanHistory) { record in
                     VStack(alignment: .leading, spacing: 7) {
                         HStack {
                             Text(record.date.formatted(date: .abbreviated, time: .shortened))
                                 .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                             Spacer()
-                            Pill(text: record.issueCount == 0 ? "Чисто" : "\(record.issueCount) код(а)",
-                                 color: record.issueCount == 0 ? Theme.ok : Theme.warn,
-                                 icon: record.issueCount == 0 ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            Pill(text: record.issueCount == 0 ? (record.complete && !record.milOn ? "Нет кодов" : "Проверить") : "\(record.issueCount) код(а)",
+                                 color: record.issueCount == 0 && record.complete && !record.milOn ? Theme.ok : Theme.warn,
+                                 icon: record.issueCount == 0 && record.complete && !record.milOn ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         }
                         if !record.vin.isEmpty {
                             Text("VIN: \(record.vin)").font(.caption.monospaced()).foregroundStyle(Theme.text2)
                         }
+                        Text(record.coverage).font(.caption2).foregroundStyle(record.complete ? Theme.text2 : Theme.warn)
                         Text(record.summary).font(.caption).foregroundStyle(Theme.text2).lineLimit(2)
                         Text(record.milOn ? "Check Engine: включён" : "Check Engine: выключен")
                             .font(.caption2).foregroundStyle(record.milOn ? Theme.warn : Theme.ok)

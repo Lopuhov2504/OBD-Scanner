@@ -1124,3 +1124,45 @@ struct ProfessionalServiceCenter: View {
         }.proCard()
     }
 }
+
+struct DiagnosticComparisonCard: View {
+    let records: [DiagnosticScanRecord]
+    @State private var selected: UUID?
+    private var latest: DiagnosticScanRecord? { records.first }
+    private var choices: [DiagnosticScanRecord] {
+        guard let newest = latest, newest.confirmedModes?.contains(3) == true,
+              let id = try? VINCatalogLookup.normalizedVIN(newest.vin), Set(id).count > 1 else { return [] }
+        return records.dropFirst().filter {
+            $0.date < newest.date && $0.confirmedModes?.contains(3) == true &&
+                (try? VINCatalogLookup.normalizedVIN($0.vin)) == id
+        }
+    }
+    private var baseline: DiagnosticScanRecord? {
+        choices.first(where: { $0.id == selected }) ?? choices.first
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Динамика ошибок", systemImage: "arrow.left.arrow.right").font(.headline)
+            if let newest = latest, let old = baseline,
+               let report = try? DiagnosticReview.compare(old.snapshot, newest.snapshot) {
+                Text("Последний опрос · " + newest.date.formatted(date: .abbreviated, time: .standard))
+                    .font(.subheadline)
+                Menu {
+                    ForEach(choices) { record in
+                        Button(record.date.formatted(date: .abbreviated, time: .standard)) { selected = record.id }
+                    }
+                } label: {
+                    Label("Сравнить с " + old.date.formatted(date: .abbreviated, time: .standard),
+                          systemImage: "calendar")
+                }
+                DisclosureGroup("Изменения по трём режимам") {
+                    Text(report).font(.footnote).textSelection(.enabled).padding(.top, 6)
+                }
+                ShareLink(item: report) { Label("Поделиться без VIN", systemImage: "square.and.arrow.up") }
+            } else {
+                Text("Нужны два опроса с одинаковым VIN и подтверждённым режимом 03. В старых записях режимы не фиксировались.")
+                    .font(.caption).foregroundStyle(Theme.text2)
+            }
+        }.proCard()
+    }
+}

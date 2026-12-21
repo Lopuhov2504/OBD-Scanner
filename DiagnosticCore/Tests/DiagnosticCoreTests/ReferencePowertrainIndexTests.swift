@@ -17,7 +17,7 @@ final class ReferencePowertrainIndexTests: XCTestCase {
 
     func testModelYearAndGenerationScope() {
         let matches = ReferencePowertrainIndex.examples(brand: "Jeep", model: "Grand Cherokee", generation: "WK2", year: 2014)
-        XCTAssertEqual(matches.map(\.id), ["wk2-2014-v6"])
+        XCTAssertEqual(matches.map(\.id), ["wk2-2014-v6", "tsb-WK-2014-EHD"])
         XCTAssertTrue(ReferencePowertrainIndex.examples(brand: "Jeep", model: "Grand Cherokee", generation: "WK2", year: 2015).isEmpty)
         XCTAssertTrue(ReferencePowertrainIndex.examples(brand: "Jeep", model: "Wrangler", generation: "WK2", year: 2014).isEmpty)
         XCTAssertTrue(ReferencePowertrainIndex.examples(brand: "Jeep", model: "Grand Cherokee", generation: "", year: 2014).isEmpty)

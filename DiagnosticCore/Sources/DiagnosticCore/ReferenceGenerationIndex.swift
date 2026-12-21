@@ -45,7 +45,11 @@ public enum ReferenceGenerationIndex {
         .init(brand: "Fiat / Fiat Professional", model: "Panda", code: "Hybrid Launch Edition", firstReferenceYear: 2020, lastReferenceYear: 2020, source: "https://www.media.stellantis.com/em-en/fiat/press/fiat-500-and-fiat-panda-hybrid-the-hybrid-according-to-fiat"),
         .init(brand: "Jeep", model: "Renegade", code: "Франция 2014", firstReferenceYear: 2014, lastReferenceYear: 2014, source: "https://www.media.stellantis.com/uploads/fr/FR/2014/JEEP/COMMUNIQUES/140805_J_CP7_Gamme_et_Tarifs_Renegade.pdf#page=4"),
         .init(brand: "Peugeot", model: "3008", code: "Великобритания 2023", firstReferenceYear: 2023, lastReferenceYear: 2023, source: "https://www.media.stellantis.com/uploads/uk/model-pricelist/peugeot3008pricespecapr23-6455a65377d74.pdf#page=11"),
-        .init(brand: "Citroën", model: "C5 Aircross", code: "Великобритания 2022", firstReferenceYear: 2022, lastReferenceYear: 2022, source: "https://www.media.stellantis.com/uploads/uk/model-pricelist/citroencarpricelistaug22-63049d5352060.pdf#page=34")
+        .init(brand: "Citroën", model: "C5 Aircross", code: "Великобритания 2022", firstReferenceYear: 2022, lastReferenceYear: 2022, source: "https://www.media.stellantis.com/uploads/uk/model-pricelist/citroencarpricelistaug22-63049d5352060.pdf#page=34"),
+        .init(brand: "Dodge / RAM", model: "Charger", code: "LD", firstReferenceYear: 2014, lastReferenceYear: 2014, source: "https://static.nhtsa.gov/odi/tsbs/2015/MC-10148601-9999.pdf"),
+        .init(brand: "Dodge / RAM", model: "RAM 1500", code: "DS", firstReferenceYear: 2014, lastReferenceYear: 2014, source: "https://static.nhtsa.gov/odi/tsbs/2015/MC-10148601-9999.pdf"),
+        .init(brand: "Jeep", model: "Cherokee", code: "KL", firstReferenceYear: 2015, lastReferenceYear: 2015, source: "https://static.nhtsa.gov/odi/tsbs/2014/MC-10218194-9999.pdf"),
+        .init(brand: "Chrysler", model: "200", code: "UF", firstReferenceYear: 2015, lastReferenceYear: 2015, source: "https://static.nhtsa.gov/odi/tsbs/2014/MC-10218194-9999.pdf")
     ]
 
     public static func generations(brand: String, model: String) -> [ReferenceGeneration] {
