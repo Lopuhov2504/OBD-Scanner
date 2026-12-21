@@ -56,6 +56,18 @@ struct ProfessionalWorkspaceView: View {
         ReferenceGenerationIndex.referenceYears(brand: brand, model: model, code: generation)
     }
 
+    private var diagnosticScope: VehicleDiagnosticScope? {
+        guard let modelYear = Int(year) else { return nil }
+        let scope = VehicleDiagnosticScope(brand: brand, model: model,
+            generation: generation, modelYear: modelYear, engine: engine)
+        return scope.isComplete ? scope : nil
+    }
+
+    private func associations(for family: VehicleECUFamily) -> [VehicleECUAssociation] {
+        guard let scope = diagnosticScope else { return [] }
+        return VehicleECUIndex.production.associations(for: scope, family: family)
+    }
+
     private var profileReady: Bool {
         !brand.isEmpty && !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -144,7 +156,10 @@ struct ProfessionalWorkspaceView: View {
             }
             .navigationDestination(for: String.self) { ecu in
                 ProfessionalECUView(ecuName: ecu, brand: brand, model: model,
-                                    connected: obd.isConnected)
+                                    connected: obd.isConnected,
+                                    associations: ProCatalog.families.first(where: { $0.0 == ecu })
+                                        .flatMap { VehicleECUFamily(rawValue: $0.1) }
+                                        .map { associations(for: $0) } ?? [])
             }
         }
     }
@@ -363,6 +378,10 @@ struct ProfessionalWorkspaceView: View {
                 .disabled(!profileReady)
                 if title != ProCatalog.families.last?.0 { Divider().overlay(Color.white.opacity(0.06)) }
             }
+            Text(diagnosticScope == nil
+                 ? "Для поиска документированных ECU заполните поколение, год и двигатель."
+                 : "Профиль выбран. Документированных соответствий ECU и протоколов пока нет.")
+                .font(.caption).foregroundStyle(Theme.warn)
             Text("Перечень является навигационным шаблоном, а не результатом опроса ECU.")
                 .font(.caption)
                 .foregroundStyle(Theme.text2)
@@ -432,6 +451,7 @@ private struct ProfessionalECUView: View {
     let brand: String
     let model: String
     let connected: Bool
+    let associations: [VehicleECUAssociation]
 
     private let sections: [(String, String)] = [
         ("Ошибки DTC", "Стандартные ошибки OBD-II доступны в основной вкладке «Диагностика». Расширенные ошибки этого ECU пока не реализованы."),
@@ -456,6 +476,19 @@ private struct ProfessionalECUView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
 
+                if associations.isEmpty {
+                    Text("ECU и протокол: не подтверждены для выбранного профиля.")
+                        .font(.caption).foregroundStyle(Theme.warn)
+                } else {
+                    ForEach(associations) { item in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(item.ecuName).font(.headline)
+                            Text("Справочный код протокола ELM: \(item.protocolCode)")
+                            Text(item.evidence).font(.caption)
+                            Text("Не является результатом опроса ECU").font(.caption)
+                        }.proCard()
+                    }
+                }
                 ForEach(sections.indices, id: \.self) { index in
                     VStack(alignment: .leading, spacing: 5) {
                         Text(sections[index].0).font(.headline)
