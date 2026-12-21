@@ -35,6 +35,7 @@ public struct ReadOnlyRequestCoordinator {
     private struct Pending {
         let request: DiagnosticRequest
         var deadline: TimeInterval
+        let hardDeadline: TimeInterval
     }
 
     private var pending: [UInt32: Pending] = [:]
@@ -52,7 +53,7 @@ public struct ReadOnlyRequestCoordinator {
         guard pending[request.responseAddress] == nil else {
             throw RequestCoordinatorError.busy(request.responseAddress)
         }
-        pending[request.responseAddress] = Pending(request: request, deadline: now + request.timeoutSeconds)
+        pending[request.responseAddress] = Pending(request: request, deadline: now + request.timeoutSeconds, hardDeadline: now + request.timeoutSeconds * 3)
     }
 
     /// The transport must already have removed CAN/ISO-TP framing.
@@ -75,7 +76,7 @@ public struct ReadOnlyRequestCoordinator {
             return .positive(data)
         case .negative(_, let code) where code == 0x78:
             // A response-pending NRC is not success and cannot extend the deadline indefinitely.
-            current.deadline = min(current.deadline + current.request.timeoutSeconds, now + current.request.timeoutSeconds)
+            current.deadline = min(current.hardDeadline, now + current.request.timeoutSeconds)
             pending[address] = current
             return nil
         case .negative(_, let code):
