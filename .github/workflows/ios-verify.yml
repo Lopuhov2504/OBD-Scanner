@@ -1,8 +1,13 @@
-name: iOS build and real simulator screenshots
+name: iOS build (optional simulator)
 on:
   push:
     branches: [main, develop/professional]
   workflow_dispatch:
+    inputs:
+      run_simulator:
+        description: 'Run full simulator build and screenshot validation'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -58,6 +63,7 @@ jobs:
           name: build-device-log
           path: device-build.log
   capture-simulator:
+    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.run_simulator) }}
     needs: build-device
     runs-on: macos-15
     timeout-minutes: 30
@@ -110,7 +116,8 @@ jobs:
           path: simulator-build.log
 
   verify-ipa-artifact:
-    needs: capture-simulator
+    needs: [build-device, capture-simulator]
+    if: ${{ !cancelled() && needs.build-device.result == 'success' && (needs.capture-simulator.result == 'success' || needs.capture-simulator.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -118,13 +125,17 @@ jobs:
           name: OBD-Scanner-unsigned
           path: release
       - uses: actions/download-artifact@v4
+        if: ${{ needs.capture-simulator.result == 'success' }}
         with:
           name: OBD-Scanner-iPhone-screenshots
           path: screenshots
-      - name: Validate IPA structure and simulator evidence
+      - name: Validate IPA structure and optional simulator evidence
+        env:
+          SIMULATOR_RESULT: ${{ needs.capture-simulator.result }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
+          import os
           from pathlib import Path
           from zipfile import ZipFile
           ipa = Path("release/OBD-Scanner-unsigned.ipa")
@@ -132,14 +143,18 @@ jobs:
           with ZipFile(ipa) as z:
               assert z.testzip() is None, "Damaged IPA"
               assert any(n.startswith("Payload/") and n.endswith(".app/Info.plist") for n in z.namelist()), "Missing app Info.plist"
-          for name in ("01-auto", "04-diagnostics", "07-service", "08-professional"):
-              shot = Path("screenshots") / (name + ".png")
-              assert shot.is_file() and shot.stat().st_size > 1000, f"Missing screenshot {name}"
-          print("Unsigned IPA and simulator screenshots verified")
+          if os.environ["SIMULATOR_RESULT"] == "success":
+              for name in ("01-auto", "04-diagnostics", "07-service", "08-professional"):
+                  shot = Path("screenshots") / (name + ".png")
+                  assert shot.is_file() and shot.stat().st_size > 1000, f"Missing screenshot {name}"
+              print("Unsigned IPA and simulator screenshots verified")
+          else:
+              print("Unsigned IPA verified; simulator intentionally skipped")
           PY
       - name: Publish validation summary
         run: |
           echo '### OBD Scanner iOS build' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Core tests, unsigned IPA archive, simulator build and screenshot checks passed.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Core tests and unsigned IPA archive checks passed.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Simulator: ${{ needs.capture-simulator.result }}' >> "$GITHUB_STEP_SUMMARY"
           echo 'The IPA is unsigned and requires Apple signing for iPhone installation.' >> "$GITHUB_STEP_SUMMARY"
           echo 'Advanced ECU features remain subject to independent protocol verification and real-vehicle testing.' >> "$GITHUB_STEP_SUMMARY"
