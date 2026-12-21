@@ -128,4 +128,22 @@ final class ReadOnlyELMResponseBridgeTests: XCTestCase {
         }
     }
 
+    func testELMCommandReplyReassemblesMultipleCANFrames() throws {
+        var bridge = ReadOnlyELMResponseBridge()
+        try bridge.begin(request: request(), route: route, adapter: adapter, now: 0)
+        let result = try bridge.receiveELMCommandReply(
+            "22F190\r7E8 10 09 62 F1 90 41 42 43\r7E8 21 44 45 46 00 00 00 00\r>",
+            expectedCommand: "22F190", now: 0.5)
+        XCTAssertEqual(result, .positive([0xF1, 0x90, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46]))
+    }
+
+    func testELMCommandReplyRejectsWrongECUAddress() throws {
+        var bridge = ReadOnlyELMResponseBridge()
+        try bridge.begin(request: request(), route: route, adapter: adapter, now: 0)
+        XCTAssertThrowsError(try bridge.receiveELMCommandReply(
+            "7E9 05 62 F1 90 41 42 00 00\r>",
+            expectedCommand: "22F190", now: 0.5)) {
+            XCTAssertEqual($0 as? BridgeError, .unexpectedCANIdentifier)
+        }
+    }
 }
