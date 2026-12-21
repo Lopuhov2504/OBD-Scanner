@@ -3360,17 +3360,19 @@ extension OBDService {
     }
 
     func udsRequest(_ req: [UInt8], timeout: Double = 4) async throws -> [UInt8] {
+        guard !req.isEmpty else { throw OBDError.message("Пустой запрос.") }
         let hex = req.map { String(format: "%02X", $0) }.joined()
         var attempts = 0
         while true {
             let raw = try await command(hex, timeout: timeout)
-            guard let p = payloads(from: raw).first(where: { !$0.isEmpty }) else {
+            let replies = payloads(from: raw)
+            guard replies.count == 1, let p = replies.first, !p.isEmpty else {
                 if req.count > 7 {
                     throw OBDError.message("Адаптер не смог отправить длинный запрос. Обычный ELM327 отправляет только короткие кадры; для длинных нужен адаптер на чипе STN (например, OBDLink).")
                 }
                 throw OBDError.message("Блок не ответил. Проверьте адрес блока, зажигание и поддержку UDS.")
             }
-            if p[0] == 0x7F, p.count >= 3 {
+            if p[0] == 0x7F, p.count == 3, p[1] == req[0] {
                 if [UInt8(0x22), 0x23, 0x3E].contains(req[0]), p[2] == 0x21 && attempts < 4 {
                     attempts += 1
                     try await Task.sleep(nanoseconds: 400_000_000)
@@ -3378,7 +3380,7 @@ extension OBDService {
                 }
                 throw OBDError.message("Блок отклонил запрос: \(nrcText(p[2])) (код 0x\(String(format: "%02X", p[2])))")
             }
-            guard p[0] == req[0] &+ 0x40 else {
+            guard ServiceReplyCheck.matches(req, p) else {
                 throw OBDError.message("Неожиданный ответ блока: \(p.prefix(6).map { String(format: "%02X", $0) }.joined(separator: " "))")
             }
             return p
@@ -3398,7 +3400,7 @@ extension OBDService {
         do {
             return try await withECU(request: String(format: "%X", req), response: String(format: "%X", req + 8)) { () async throws -> Bool in
                 let raw = try await command("3E00", timeout: 1.5)
-                return !payloads(from: raw).isEmpty
+                return ServiceReplyCheck.probe(payloads(from: raw))
             }
         } catch {
             return false
@@ -3411,7 +3413,7 @@ extension OBDService {
         do {
             return try await withECU(request: request, response: response) { () async throws -> Bool in
                 let raw = try await command("3E00", timeout: 2.0)
-                return !payloads(from: raw).isEmpty
+                return ServiceReplyCheck.probe(payloads(from: raw))
             }
         } catch {
             return false
@@ -4919,7 +4921,7 @@ struct CompatibilityCatalogView: View {
             && (p.engineCode == nil || engine.localizedCaseInsensitiveContains(p.engineCode!))
         if !matches { return ("Не совпадает с указанным автомобилем", Theme.bad) }
         return p.isVerified == true && p.evidenceSource?.isEmpty == false
-            ? ("Совместимость подтверждена источником", Theme.ok)
+            ? ("Источник указан в профиле. Нужна проверка ЭБУ", Theme.warn)
             : ("Есть совпадение, нужна проверка", Theme.warn)
     }
 
