@@ -31,7 +31,6 @@ struct ProfessionalWorkspaceView: View {
     @AppStorage("pro.vehicle.generation") private var generation = ""
     @AppStorage("pro.vehicle.year") private var year = ""
     @State private var brandSearch = ""
-    @State private var selectedECU: String?
     @State private var showBrandSelector = false
 
     private var filteredBrands: [String] {
@@ -81,13 +80,13 @@ struct ProfessionalWorkspaceView: View {
                     .searchable(text: $brandSearch, prompt: "Поиск марки")
                     .navigationTitle("Выбор марки")
                     .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
+                        ToolbarItem(placement: .navigationBarTrailing) {
                             Button("Закрыть") { showBrandSelector = false }
                         }
                     }
                 }
             }
-            .navigationDestination(item: $selectedECU) { ecu in
+            .navigationDestination(for: String.self) { ecu in
                 ProfessionalECUView(ecuName: ecu, brand: brand, model: model,
                                     connected: obd.isConnected)
             }
@@ -152,12 +151,10 @@ struct ProfessionalWorkspaceView: View {
                     .font(.subheadline)
                     .foregroundStyle(Theme.text2)
             }
-            ForEach(ProCatalog.families, id: \.1) { family in
-                let title = family.0
-                let icon = family.2
-                Button {
-                    selectedECU = title
-                } label: {
+            ForEach(ProCatalog.families.indices, id: \.self) { index in
+                let title = ProCatalog.families[index].0
+                let icon = ProCatalog.families[index].2
+                NavigationLink(value: title) {
                     HStack(spacing: 12) {
                         Image(systemName: icon)
                             .frame(width: 26)
@@ -223,6 +220,15 @@ private struct ProfessionalECUView: View {
     let model: String
     let connected: Bool
 
+    private let sections: [(String, String)] = [
+        ("Ошибки DTC", "Стандартные ошибки OBD-II доступны в основной вкладке «Диагностика». Расширенные ошибки этого ECU пока не реализованы."),
+        ("Параметры блока", "Нет проверенных PID / DID для выбранного блока."),
+        ("Идентификация ECU", "Нужны адреса, транспорт и подтверждённые ответы конкретного автомобиля."),
+        ("Активные тесты", "Недоступно без проверенных команд и защитных условий."),
+        ("Кодирование и конфигурация", "Функции записи отключены до независимой верификации."),
+        ("Сервисные процедуры", "Нет подтверждённых процедур для выбранной комбинации.")
+    ]
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -237,17 +243,10 @@ private struct ProfessionalECUView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
 
-                ForEach([
-                    ("Ошибки DTC", "Стандартные ошибки OBD-II доступны в основной вкладке «Диагностика». Расширенные ошибки этого ECU пока не реализованы."),
-                    ("Параметры блока", "Нет проверенных PID / DID для выбранного блока."),
-                    ("Идентификация ECU", "Нужны адреса, транспорт и подтверждённые ответы конкретного автомобиля."),
-                    ("Активные тесты", "Недоступно без проверенных команд и защитных условий."),
-                    ("Кодирование и конфигурация", "Функции записи отключены до независимой верификации."),
-                    ("Сервисные процедуры", "Нет подтверждённых процедур для выбранной комбинации.")
-                ], id: \.0) { name, detail in
+                ForEach(sections.indices, id: \.self) { index in
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(name).font(.headline)
-                        Text(detail).font(.caption).foregroundStyle(Theme.text2)
+                        Text(sections[index].0).font(.headline)
+                        Text(sections[index].1).font(.caption).foregroundStyle(Theme.text2)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .proCard()
