@@ -88,6 +88,7 @@ struct ProfessionalWorkspaceView: View {
                     powertrainCard
                     ecusCard
                     connectionCard
+                    catalogCoverageCard
                     limitationCard
                 }
                 .padding(.horizontal, 18)
@@ -523,6 +524,25 @@ struct ProfessionalWorkspaceView: View {
                 .font(.caption)
                 .foregroundStyle(Theme.text2)
         }
+        .proCard()
+    }
+
+    private var catalogCoverageCard: some View {
+        let summary = VehicleCatalogCoverageSummary.current
+        return VStack(alignment: .leading, spacing: 8) {
+            Label("Наполнение каталога", systemImage: "list.bullet.rectangle")
+                .font(.subheadline.bold())
+            Text("Группы марок: \(summary.brandCount) · модели: \(summary.modelCount)")
+            Text("Поколения: \(summary.generationCount) · варианты двигателей: \(summary.powertrainCount)")
+            Text("Модели с поколениями: \(summary.modelsWithGenerations) из \(summary.modelCount)")
+            Text("Модели с двигателями: \(summary.modelsWithPowertrains) из \(summary.modelCount)")
+            Text("Документированные ECU: \(summary.documentedECUCount)")
+            Text("Проверено на автомобилях: \(summary.vehicleTestedCount)")
+            Text("Количество справочных записей не равно подтверждённой диагностической совместимости.")
+                .foregroundStyle(Theme.warn)
+        }
+        .font(.caption)
+        .foregroundStyle(Theme.text2)
         .proCard()
     }
 

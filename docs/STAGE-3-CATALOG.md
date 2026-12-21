@@ -17,3 +17,7 @@ Exact scope (brand, model, generation, year, engine), typed ECU family, ELM prot
 ## VIN-assisted profile selection
 
 User-initiated vPIC HTTPS lookup of entered or connected vehicle VIN with explicit disclosure and confirmation. Strict VIN character/length checks; exact unambiguous catalog model matching, brand aliases, model year preview. Applying a suggestion clears previous generation and powertrain fields. No ECU/protocol or engine inference. Manual fallback for unsupported markets and unknown models. Parser tests use synthetic responses; live endpoint and device UI not tested here.
+
+## Stage 3.12 — integration acceptance
+
+Cross-catalog integrity tests check unique model, generation and powertrain records, parent links, explicit model years, end-to-end synthetic VIN selection, and closed ECU routes. The workspace reports actual catalog counts, including uncovered models and documented/tested ECU counts. CI builds the unsigned IPA with simulator disabled on the development branch. A passing build is acceptance of this initial software baseline only, not completion of the full manufacturer catalog. Missing source-verified generation/powertrain variants, ECU/protocol associations, source audits and physical validation remain open.
