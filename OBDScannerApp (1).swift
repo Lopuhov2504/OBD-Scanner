@@ -806,6 +806,22 @@ final class OBDService: ObservableObject {
         return result
     }
 
+    /// Read-only adapter inspection through the existing serialized BLE/Wi-Fi channel.
+    /// This does not claim support for advanced ECU commands or alter ELM settings.
+    func inspectProfessionalAdapter() async throws -> String {
+        try await exclusive {
+            let identity = try await command("ATI", timeout: 5)
+            let protocolCode = try await command("ATDPN", timeout: 5)
+            let protocolDescription = try await command("ATDP", timeout: 5)
+            func singleLine(_ raw: String) -> String {
+                raw.replacingOccurrences(of: "\\r", with: " ")
+                    .replacingOccurrences(of: "\\n", with: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return "Адаптер: \\(singleLine(identity))\\nПротокол: \\(singleLine(protocolDescription))\\nКод протокола: \\(singleLine(protocolCode))\\nРасширенная диагностика: не подтверждена"
+        }
+    }
+
     // MARK: Разбор ответов
 
     private func cleanLines(_ raw: String) -> [String] {
