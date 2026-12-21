@@ -113,7 +113,7 @@ final class ReadOnlyELMResponseBridgeTests: XCTestCase {
         var bridge = ReadOnlyELMResponseBridge()
         try bridge.begin(request: request(), route: route, adapter: adapter, now: 0)
         let result = try bridge.receiveELMCommandReply(
-            "22F190\\r7E8 05 62 F1 90 41 42 00 00\\r>",
+            "22F190\r7E8 05 62 F1 90 41 42 00 00\r>",
             expectedCommand: "22F190", now: 0.5)
         XCTAssertEqual(result, .positive([0xF1, 0x90, 0x41, 0x42]))
     }
@@ -150,7 +150,7 @@ final class ReadOnlyELMResponseBridgeTests: XCTestCase {
         var bridge = ReadOnlyELMResponseBridge()
         try bridge.begin(request: request(), route: route, adapter: adapter, now: 0)
         XCTAssertThrowsError(try bridge.receiveELMCommandReply(
-            "NO DATA\\r>", expectedCommand: "22F190", now: 0.5)) {
+            "NO DATA\r>", expectedCommand: "22F190", now: 0.5)) {
             XCTAssertEqual($0 as? CANTextParseError, .adapterError)
         }
     }
