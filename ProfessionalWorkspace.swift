@@ -609,6 +609,10 @@ struct ProfessionalWorkspaceView: View {
     private var discoveryCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             label("05", "Обнаружение ответивших ECU")
+            Toggle("Однократное автовосстановление связи", isOn: $obd.automaticReconnect)
+                .font(.caption)
+            Text("Только при простое; без повторной отправки диагностических команд.")
+                .font(.caption).foregroundStyle(Theme.text2)
             Text("Стандартный OBD-II · чтение поддерживаемых PID. Выполняйте на стоящем автомобиле.")
                 .font(.caption).foregroundStyle(Theme.text2)
             Button {

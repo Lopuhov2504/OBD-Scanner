@@ -600,6 +600,10 @@ final class OBDService: ObservableObject {
     private var transport: OBDTransport?
     private var sessionID = UUID()
     private var sessionTask: Task<Void, Never>?
+    @Published var automaticReconnect = false
+    private var recoveryTask: Task<Void, Never>?
+    private var recoveryEndpoint: RecoveryEndpoint?
+    private enum RecoveryEndpoint { case ble(BLEDevice), wifi(String, UInt16) }
     @TaskLocal private static var commandSession: UUID?
     private var isCAN = false
     private var standardOBDEvidence: StandardOBDSessionEvidence?
@@ -633,6 +637,7 @@ final class OBDService: ObservableObject {
     func connectBLE(_ device: BLEDevice) {
         guard !isConnecting, !isConnected, !busy, !isWorking else { return }
         let id = beginConnection(ble, kind: .ble, status: "Подключение к \(device.name)…")
+        recoveryEndpoint = .ble(device)
         ble.connect(device.id) { [weak self] result in
             Task { @MainActor in
                 guard let self, self.sessionID == id else { return }
@@ -653,6 +658,7 @@ final class OBDService: ObservableObject {
         }
         let w = WiFiTransport()
         let id = beginConnection(w, kind: .wifi, status: "Подключение к \(address):\(port)…")
+        recoveryEndpoint = .wifi(address, port)
         w.connect(host: address, port: port) { [weak self] result in
             Task { @MainActor in
                 guard let self, self.sessionID == id else { return }
@@ -679,7 +685,7 @@ final class OBDService: ObservableObject {
         }
         t.onClosed = { [weak self] in
             Task { @MainActor in
-                self?.failConnect("Соединение с адаптером потеряно. Подключитесь снова.", id: id)
+                self?.recoverClosedLink(id: id)
             }
         }
         return id
@@ -703,6 +709,30 @@ final class OBDService: ObservableObject {
         }
     }
 
+    private func recoverClosedLink(id: UUID) {
+        guard sessionID == id else { return }
+        let endpoint = recoveryEndpoint
+        let permitted = LinkRecoveryPolicy.permits(optedIn: automaticReconnect, connected: isConnected,
+            busy: busy || isWorking, commandPending: waiter != nil, liveRunning: liveRunning)
+        failConnect("Соединение с адаптером потеряно. Подключитесь снова.", id: id)
+        guard permitted, let endpoint else { return }
+        let disconnectedID = sessionID
+        status = "Связь потеряна. Одна повторная попытка подключения…"
+        recoveryTask = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+            guard let self, !Task.isCancelled, self.sessionID == disconnectedID,
+                  self.automaticReconnect, !self.isConnecting, !self.isConnected,
+                  !self.busy, !self.isWorking else { return }
+            self.recoveryTask = nil
+            // Disable after a single retry; user may opt in again. No commands replayed.
+            self.automaticReconnect = false
+            switch endpoint {
+            case .ble(let device): self.connectBLE(device)
+            case .wifi(let host, let port): self.connectWiFi(host: host, port: port)
+            }
+        }
+    }
+
     private func failConnect(_ message: String, id: UUID) {
         guard sessionID == id else { return }
         disconnect()
@@ -711,6 +741,9 @@ final class OBDService: ObservableObject {
     }
 
     func disconnect() {
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        recoveryEndpoint = nil
         sessionID = UUID()
         sessionTask?.cancel()
         sessionTask = nil

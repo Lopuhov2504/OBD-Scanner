@@ -41,3 +41,6 @@ Session-scoped standard adapter assessment for reported ELM327/Vgate/OBDLink fam
 - 2.30/2.32 exact variant/network/protocol/session address planning from documented references, no automatic bus switching or command execution; production records remain empty.
 - 2.31 offline ISO9141 three-byte header/checksum and addressed KWP frame validation, plus bounded standard legacy reply rows. Not a physical K-line initialization driver.
 - Corrected adapter probe session binding so a probe from a replaced connection cannot be relabeled as current. Synthetic regression tests. Physical hardware and exact manufacturer timing/network data remain required. Stage 4 changes preserved.
+
+## 2.33–2.36
+Opt-in single reconnect after an established idle transport closes. No replay, no reconnect during live polling or pending diagnostic operations, no retry after initialization failure or command timeout. User disconnect cancels pending recovery. Two-second delay is a conservative local policy; BLE peripheral availability and Wi-Fi reachability require physical tests. Tests cover eligibility. Physical acceptance pending; push CI produces unsigned IPA.
