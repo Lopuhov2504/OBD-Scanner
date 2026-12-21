@@ -941,16 +941,15 @@ final class OBDService: ObservableObject {
         }
 
         let dpn = try await command("ATDPN")
-        var num = dpn.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
-            .replacingOccurrences(of: " ", with: "").uppercased()
-        if num.count == 2, num.hasPrefix("A") { num.removeFirst() }
-        isCAN = ["6", "7", "8", "9"].contains(num)
-        if let observed = try? ELMProtocolObservation(reply: dpn) {
-            if LegacyOBDExchange.supports(observed.selectedProtocol) {
-                _ = try LegacyOBDExchange.decode(body: r, pid: 0, observation: observed)
-            }
-            standardOBDEvidence = StandardOBDSessionEvidence(sessionID: sessionID, observation: observed)
+        let observed = try ELMProtocolObservation(reply: dpn)
+        guard observed.selectedProtocol != .automatic else {
+            throw OBDError.message("Адаптер не подтвердил выбранный OBD-протокол.")
         }
+        isCAN = observed.selectedProtocol.isStandardOBDCAN
+        if LegacyOBDExchange.supports(observed.selectedProtocol) {
+            _ = try LegacyOBDExchange.decode(body: r, pid: 0, observation: observed)
+        }
+        standardOBDEvidence = StandardOBDSessionEvidence(sessionID: sessionID, observation: observed)
 
         if let dp = try? await command("ATDP") {
             protocolName = dp.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
@@ -1102,15 +1101,36 @@ final class OBDService: ObservableObject {
     }
 
     private func queryPID(_ pid: LivePID) async throws {
-        let raw = try await command(String(format: "01%02X", pid.pid), timeout: 3)
-        if let p = payloads(from: raw).first(where: { $0.count >= 3 && $0[0] == 0x41 && $0[1] == pid.pid }) {
-            if let v = pid.decode(Array(p.dropFirst(2))) {
+        guard let evidence = standardOBDEvidence, evidence.sessionID == sessionID else {
+            throw OBDError.notConnected
+        }
+        let id = sessionID
+        let legacy = LegacyOBDExchange.supports(evidence.observation.selectedProtocol)
+        do {
+            let request = legacy
+                ? try LegacyOBDExchange.command(pid: pid.pid, observation: evidence.observation)
+                : String(format: "01%02X", pid.pid)
+            let raw = try await command(request, timeout: 3)
+            let bytes: [UInt8]?
+            if legacy {
+                bytes = try LegacyOBDExchange.singleValue(body: raw, pid: pid.pid, observation: evidence.observation)
+            } else {
+                bytes = payloads(from: raw).first(where: {
+                    $0.count >= 3 && $0[0] == 0x41 && $0[1] == pid.pid
+                }).map { Array($0.dropFirst(2)) }
+            }
+            if let bytes, let v = pid.decode(bytes), v.isFinite {
                 liveValues[pid.pid] = v
                 liveSamples.append(LiveSample(pid: pid.pid, date: Date(), value: v))
                 if liveSamples.count > 600 { liveSamples.removeFirst(liveSamples.count - 600) }
+            } else {
+                liveValues.removeValue(forKey: pid.pid)
+                if !legacy { unsupported.insert(pid.pid) }
             }
-        } else {
-            unsupported.insert(pid.pid)
+        } catch {
+            // Do not display stale values or mutate a replacement connection.
+            if sessionID == id { liveValues.removeValue(forKey: pid.pid) }
+            throw error
         }
     }
 
