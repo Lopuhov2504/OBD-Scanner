@@ -850,7 +850,8 @@ final class OBDService: ObservableObject {
             let freshReply = try await command("0100", timeout: 8)
             let probe = try StandardAdapterProbe(identity: observation, initial: evidence,
                 sessionID: sessionID, supportedPIDReply: freshReply)
-            let standardStatus = "повторный Mode 01 подтверждён; строк ответа: \(probe.responderCount)"
+            let assessment = StandardAdapterCompatibility.assess(probe)
+            let standardStatus = "повторный Mode 01 подтверждён; строк ответа: \(probe.responderCount)\n\(assessment.summary)"
             return "Адаптер: \(observation.identity)\nСемейство по ответу: \(family)\nПротокол: \(singleLine(protocolDescription))\nКод протокола: \(selected.selectedProtocol.rawValue)\nСтандартная OBD-II: \(standardStatus)\nВыбор: \(selection)\nCAN-адресация: \(width)\nРасширенная диагностика: не подтверждена"
         }
     }
