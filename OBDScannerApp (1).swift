@@ -597,6 +597,12 @@ final class OBDService: ObservableObject {
 
     @Published var milOn = false
     @Published var reportedCount = 0
+    @Published private(set) var scanToken = UUID()
+    @Published private(set) var confirmedDTCModes = Set<UInt8>()
+    var scanIncomplete: Bool { hasScanned && (confirmedDTCModes.count != 3 || reportedCount > codes.filter { $0.kind == .stored }.count) }
+    var canReadResponderCodes: Bool { isConnected && isCAN }
+    var canRead11Bit: Bool { isConnected && standardOBDEvidence?.observation.selectedProtocol.identifierBits == 11 }
+
     @Published var codes: [DTC] = []
     @Published var hasScanned = false
     @Published var scanHistory: [DiagnosticScanRecord] = []
@@ -793,6 +799,8 @@ final class OBDService: ObservableObject {
         liveValues = [:]
         liveSamples = []
         supportedOBDPIDs = []
+        confirmedDTCModes = []
+        scanToken = UUID()
         unsupported = []
         freezeFrame = []
         codes = []
@@ -811,8 +819,11 @@ final class OBDService: ObservableObject {
         if log.count > 150 { log.removeFirst(log.count - 150) }
     }
 
-    private func command(_ cmd: String, timeout: Double = 5) async throws -> String {
+    private func command(_ cmd: String, timeout: Double = 5, confirmedClear: Bool = false) async throws -> String {
         try Task.checkCancellation()
+        guard ReleaseChecks.permits(cmd, confirmedClear: confirmedClear) else {
+            throw OBDError.message("Эта команда недоступна в данной сборке.")
+        }
         guard let transport, Self.commandSession == sessionID else { throw OBDError.notConnected }
         guard waiter == nil else { throw OBDError.message("Предыдущая команда ещё выполняется.") }
         let id = sessionID
@@ -882,6 +893,22 @@ final class OBDService: ObservableObject {
         return result
     }
 
+    func responderCodes() async throws -> ResponderDiagnostics {
+        guard canReadResponderCodes, !isWorking, let initial = standardOBDEvidence, initial.sessionID == sessionID else {
+            throw OBDError.notConnected
+        }
+        stopLive()
+        isWorking = true
+        defer { isWorking = false }
+        let id = sessionID
+        return try await exclusive {
+            try await ResponderDiagnostics.capture(initial: initial,
+                current: { self.sessionID == id && self.isConnected },
+                invalidate: { if self.sessionID == id { self.disconnect() } },
+                send: { try await self.command($0, timeout: 8) })
+        }
+    }
+
     func serviceObservation() async throws -> ServiceObservation {
         guard isConnected, !isWorking, let initial = standardOBDEvidence, initial.sessionID == sessionID else {
             throw OBDError.notConnected
@@ -940,9 +967,13 @@ final class OBDService: ObservableObject {
             guard let evidence = standardOBDEvidence, evidence.sessionID == id else {
                 throw OBDError.notConnected
             }
+            let start = ContinuousClock.now
             return try await AdapterStabilityCheck.run(initial: evidence, count: count,
                 sessionIsCurrent: { self.sessionID == id && self.isConnected },
-                now: { ProcessInfo.processInfo.systemUptime },
+                now: {
+                    let elapsed = start.duration(to: ContinuousClock.now).components
+                    return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+                },
                 pause: { try await Task.sleep(nanoseconds: 1_000_000_000) },
                 invalidate: { if self.sessionID == id { self.disconnect() } },
                 progress: progress) { command in
@@ -1100,13 +1131,7 @@ final class OBDService: ObservableObject {
 
     private func readVIN() async throws -> String {
         let raw = try await command("0902", timeout: 8)
-        var collected: [UInt8] = []
-        for p in payloads(from: raw) where p.count > 3 && p[0] == 0x49 && p[1] == 0x02 {
-            collected += p.dropFirst(3)
-        }
-        let chars = collected.filter { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) }
-        let s = String(decoding: chars, as: UTF8.self)
-        return s.count >= 17 ? String(s.suffix(17)) : ""
+        return try ReleaseChecks.vin(payloads(from: raw), can: isCAN)
     }
 
     // MARK: Чтение ошибок
@@ -1123,7 +1148,10 @@ final class OBDService: ObservableObject {
     func scanCodes() async {
         guard isConnected, !isWorking else { return }
         hasScanned = false
+        confirmedDTCModes = []
+        scanToken = UUID()
         codes = []
+        let startingSession = sessionID
         stopLive()
         isWorking = true
         lastError = nil
@@ -1132,18 +1160,9 @@ final class OBDService: ObservableObject {
         do {
             try await exclusive {
                 let mil = try await command("0101", timeout: 6)
-                guard payloads(from: mil).contains(where: { $0.count >= 6 && $0[0] == 0x41 && $0[1] == 0x01 }) else {
-                    throw OBDError.message("ЭБУ не подтвердил статус Check Engine.")
-                }
-                var on = false
-                var cnt = 0
-                for p in payloads(from: mil) where p.count >= 3 && p[0] == 0x41 && p[1] == 0x01 {
-                    if p[2] & 0x80 != 0 { on = true }
-                    cnt = max(cnt, Int(p[2] & 0x7F))
-                }
-                milOn = on
-                reportedCount = cnt
-
+                let rows = try ReleaseChecks.rows(mil, pid: 1)
+                let on = rows.contains { $0[0] & 0x80 != 0 }
+                let cnt = rows.map { Int($0[0] & 0x7F) }.max() ?? 0
                 var found: [DTC] = []
                 for c in try await readCodes(mode: 0x03) { found.append(DTC(code: c, kind: .stored)) }
                 let pending = try? await readCodes(mode: 0x07)
@@ -1151,6 +1170,11 @@ final class OBDService: ObservableObject {
                 guard Self.commandSession == sessionID else { throw OBDError.notConnected }
                 for c in pending ?? [] { found.append(DTC(code: c, kind: .pending)) }
                 for c in permanent ?? [] { found.append(DTC(code: c, kind: .permanent)) }
+                milOn = on
+                reportedCount = cnt
+                confirmedDTCModes = [3]
+                if pending != nil { confirmedDTCModes.insert(7) }
+                if permanent != nil { confirmedDTCModes.insert(10) }
                 if pending == nil || permanent == nil {
                     infoMessage = "Часть режимов DTC не подтверждена ЭБУ. Результат ограничен полученными ответами."
                 }
@@ -1169,12 +1193,13 @@ final class OBDService: ObservableObject {
                 saveScanHistory()
             }
         } catch {
-            lastError = error.localizedDescription
+            if startingSession == sessionID { lastError = error.localizedDescription }
         }
     }
 
-    func clearCodes() async {
-        guard isConnected else { return }
+    func clearCodes(confirmedScan: UUID) async {
+        guard isConnected, !isWorking, hasScanned, confirmedScan == scanToken else { return }
+        let startingSession = sessionID
         stopLive()
         isWorking = true
         lastError = nil
@@ -1182,8 +1207,15 @@ final class OBDService: ObservableObject {
         defer { isWorking = false }
         do {
             try await exclusive {
-                let r = try await command("04", timeout: 10)
-                if payloads(from: r).contains(where: { $0.first == 0x44 }) {
+                guard startingSession == sessionID, confirmedScan == scanToken, hasScanned else { throw OBDError.notConnected }
+                let r = try await command("04", timeout: 10, confirmedClear: true)
+                scanToken = UUID()
+                confirmedDTCModes = []
+                hasScanned = false
+                codes = []
+                freezeFrame = []
+                let acknowledgements = r.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                if !acknowledgements.isEmpty && acknowledgements.allSatisfy({ $0 == "44" }) {
                     codes = []
                     milOn = false
                     reportedCount = 0
@@ -1194,7 +1226,7 @@ final class OBDService: ObservableObject {
                 }
             }
         } catch {
-            lastError = error.localizedDescription
+            if startingSession == sessionID { lastError = error.localizedDescription }
         }
     }
 
@@ -1242,9 +1274,7 @@ final class OBDService: ObservableObject {
             if legacy {
                 bytes = try LegacyOBDExchange.singleValue(body: raw, pid: pid.pid, observation: evidence.observation)
             } else {
-                bytes = payloads(from: raw).first(where: {
-                    $0.count >= 3 && $0[0] == 0x41 && $0[1] == pid.pid
-                }).map { Array($0.dropFirst(2)) }
+                bytes = try ReleaseChecks.single(raw, pid: pid.pid)
             }
             if let bytes, let v = pid.decode(bytes), v.isFinite {
                 liveValues[pid.pid] = v
@@ -1265,7 +1295,8 @@ final class OBDService: ObservableObject {
     // MARK: Поддерживаемые стандартные OBD-II PID
 
     func readSupportedOBDPIDs() async throws {
-        guard isConnected else { throw OBDError.notConnected }
+        guard isConnected, !isWorking else { throw OBDError.notConnected }
+        supportedOBDPIDs = []
         stopLive()
         isWorking = true
         defer { isWorking = false }
@@ -1279,16 +1310,7 @@ final class OBDService: ObservableObject {
 
             for (base, request) in groups {
                 let raw = try await command(request, timeout: 4)
-                guard let payload = payloads(from: raw).first(where: {
-                    $0.count >= 6 && $0[0] == 0x41 && $0[1] == base
-                }) else {
-                    if base == 0x00 {
-                        throw OBDError.message("ЭБУ не ответил на запрос поддерживаемых PID 0100.")
-                    }
-                    break
-                }
-
-                let bitmap = Array(payload[2...5])
+                let bitmap = try ReleaseChecks.bitmap(raw, pid: base)
                 for index in 0..<32 {
                     let mask = UInt8(1 << (7 - (index % 8)))
                     if bitmap[index / 8] & mask != 0 {
@@ -1310,7 +1332,8 @@ final class OBDService: ObservableObject {
 
 
     func readFreezeFrame() async throws {
-        guard isConnected else { throw OBDError.notConnected }
+        guard isConnected, !isWorking else { throw OBDError.notConnected }
+        freezeFrame = []
         stopLive()
         isWorking = true
         defer { isWorking = false }
@@ -1320,14 +1343,16 @@ final class OBDService: ObservableObject {
             for pid in LivePID.all {
                 let request = String(format: "02%02X00", pid.pid)
                 guard let raw = try? await command(request, timeout: 4) else { continue }
-                for payload in payloads(from: raw) {
-                    guard payload.count >= 4, payload[0] == 0x42,
-                          payload[1] == pid.pid, payload[2] == 0x00 else { continue }
-                    if let value = pid.decode(Array(payload.dropFirst(3))) {
-                        items.append(FreezeFrameItem(pid: pid.pid, title: pid.name, value: value, unit: pid.unit))
-                    }
+                let replies = payloads(from: raw)
+                guard let payload = replies.first, replies.allSatisfy({ $0 == payload }),
+                      payload.count >= 4, payload[0] == 0x42,
+                      payload[1] == pid.pid, payload[2] == 0x00 else { continue }
+                let normalized = ([UInt8(0x41), pid.pid] + Array(payload.dropFirst(3))).map { String(format: "%02X", Int($0)) }.joined()
+                if let bytes = try? ReleaseChecks.single(normalized, pid: pid.pid), let value = pid.decode(bytes) {
+                    items.append(FreezeFrameItem(pid: pid.pid, title: pid.name, value: value, unit: pid.unit))
                 }
             }
+            guard Self.commandSession == sessionID, isConnected else { throw OBDError.notConnected }
             freezeFrame = items
             if items.isEmpty {
                 infoMessage = "ЭБУ не предоставил данные Freeze Frame для стандартных PID. Это не означает отсутствие стоп-кадра в производительских блоках."
@@ -1386,7 +1411,10 @@ final class OBDService: ObservableObject {
         f.dateStyle = .medium
         f.timeStyle = .short
         var s = "Отчёт OBD-II диагностики\n\(f.string(from: Date()))\n"
-        if !vin.isEmpty { s += "VIN: \(vin)\n" }
+        if hasScanned {
+            s += "Подтверждённые режимы OBD-II · " + confirmedDTCModes.sorted().map { String(format: "%02X", Int($0)) }.joined(separator: ", ") + "\n"
+            if scanIncomplete { s += "Неполный опрос. Проверьте ответы отдельных блоков.\n" }
+        }
         s += "Check Engine: \(milOn ? "включена" : "выключена")\n\n"
         if !hasScanned { s += "Сканирование не выполнено.\n" }
         else if codes.isEmpty { s += "В полученных ответах коды не найдены.\n" }
@@ -1627,9 +1655,9 @@ enum AppTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .errors: return "Диагностика"
-        case .live: return "Приборы"
+        case .live: return "Датчики"
         case .service: return "Сервис"
-        case .garage: return "Гараж"
+        case .garage: return "Авто"
         }
     }
     var icon: String {
@@ -1767,7 +1795,9 @@ struct VehicleShowcase: View {
     @State private var model = ""
     @State private var year = ""
     @State private var imageURL: URL?
-    @State private var lookupMessage = "Определяем автомобиль по VIN"
+    @State private var lookupMessage = "Онлайн-поиск выключен"
+    @State private var askLookup = false
+    @State private var lookupRequest: String?
 
     private var title: String { [year, make, model].filter { !$0.isEmpty }.joined(separator: " ") }
 
@@ -1775,7 +1805,27 @@ struct VehicleShowcase: View {
         Group {
             if heroMode { cinematicHero } else { standardCard }
         }
-        .task(id: vin) { await identifyVehicle() }
+        .onChange(of: vin) { _ in
+            lookupRequest = nil
+            make = ""; model = ""; year = ""; imageURL = nil
+            lookupMessage = "Онлайн-поиск выключен"
+        }
+        .task(id: lookupRequest) {
+            guard let request = lookupRequest, request == vin else { return }
+            await identifyVehicle()
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if vin.count == 17 && lookupRequest == nil {
+                Button("Определить по VIN") { askLookup = true }
+                    .font(.caption.bold()).buttonStyle(.borderedProminent).tint(Theme.accent).padding(10)
+            }
+        }
+        .confirmationDialog("Передать VIN в NHTSA vPIC?", isPresented: $askLookup, titleVisibility: .visible) {
+            Button("Передать один раз") { lookupRequest = vin }
+            Button("Оставить на iPhone", role: .cancel) {}
+        } message: {
+            Text("Для определения автомобиля в NHTSA уйдёт полный VIN. Для поиска фото в Wikimedia отправятся марка и модель. Диагностика работает и без поиска.")
+        }
     }
 
     private var cinematicHero: some View {
@@ -1887,7 +1937,7 @@ struct VehicleShowcase: View {
     private var fallbackCar: some View {
         VStack(spacing: 8) {
             Image(systemName: "car.side.fill").font(.system(size: 76, weight: .light)).foregroundStyle(Theme.accent.opacity(0.8))
-            Text("Изображение модели загружается").font(.caption).foregroundStyle(Theme.text2)
+            Text(lookupRequest == nil ? "Фото по запросу" : "Поиск фото").font(.caption).foregroundStyle(Theme.text2)
         }
     }
 
@@ -1897,21 +1947,28 @@ struct VehicleShowcase: View {
         year = ""
         imageURL = nil
         lookupMessage = "Определяем автомобиль по VIN"
-        guard vin.count == 17 else { lookupMessage = "Ожидается VIN из 17 символов"; return }
+        guard let clean = try? VINCatalogLookup.normalizedVIN(vin), clean == vin, !Task.isCancelled else {
+            lookupMessage = "Проверьте VIN"; return
+        }
         do {
             var c = URLComponents(string: "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/\(vin)")
             c?.queryItems = [URLQueryItem(name: "format", value: "json")]
             guard let url = c?.url else { throw URLError(.badURL) }
-            let (data, _) = try await URLSession.shared.data(from: url)
-            guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let rows = root["Results"] as? [[String: Any]], let row = rows.first else { throw URLError(.cannotParseResponse) }
+            let (data, response) = try await URLSession.shared.data(from: url)
+            guard !Task.isCancelled, lookupRequest == vin else { return }
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rows = root["Results"] as? [[String: Any]], let row = rows.first,
+                  (row["VIN"] as? String)?.uppercased() == vin, row["ErrorCode"] as? String == "0" else {
+                throw URLError(.cannotParseResponse)
+            }
             make = (row["Make"] as? String ?? "").trimmingCharacters(in: .whitespaces)
             model = (row["Model"] as? String ?? "").trimmingCharacters(in: .whitespaces)
             year = (row["ModelYear"] as? String ?? "").trimmingCharacters(in: .whitespaces)
             guard !make.isEmpty || !model.isEmpty else { lookupMessage = "Не удалось определить модель по VIN"; return }
             lookupMessage = "Автомобиль определён по VIN"
             await loadRepresentativeImage()
-        } catch { lookupMessage = "Не удалось расшифровать VIN — проверьте интернет" }
+        } catch { if !Task.isCancelled { lookupMessage = "Не удалось расшифровать VIN"; lookupRequest = nil } }
     }
 
     @MainActor private func loadRepresentativeImage() async {
@@ -1952,6 +2009,7 @@ struct VehicleShowcase: View {
             request.timeoutInterval = 20
             request.setValue("OBDScanner-iOS/1.0", forHTTPHeaderField: "Api-User-Agent")
             let (data, response) = try await URLSession.shared.data(for: request)
+            guard !Task.isCancelled, lookupRequest == vin else { return }
 
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -1967,7 +2025,7 @@ struct VehicleShowcase: View {
                 guard let title = page["title"] as? String,
                       let info = (page["imageinfo"] as? [[String: Any]])?.first,
                       let raw = (info["thumburl"] as? String) ?? (info["url"] as? String),
-                      let image = URL(string: raw), image.scheme == "https" else { return nil }
+                      let image = URL(string: raw), image.scheme == "https", image.host == "upload.wikimedia.org" else { return nil }
 
                 let name = title.replacingOccurrences(of: "_", with: " ").lowercased()
                 var score = 0
@@ -2689,13 +2747,14 @@ struct AIMechanicView: View {
 struct DiagnosticsView: View {
     @EnvironmentObject var obd: OBDService
     @State private var confirmClear = false
+    @State private var requestedScan: UUID?
     @State private var pdfURL: URL?
     @State private var freezeLoading = false
 
     private var worst: Severity? { obd.codes.map { $0.info.severity }.max() }
 
     private var ringColor: Color {
-        obd.hasScanned ? (worst?.color ?? Theme.ok) : Theme.text2
+        obd.hasScanned ? (worst?.color ?? ((obd.scanIncomplete || obd.milOn) ? Theme.warn : Theme.ok)) : Theme.text2
     }
 
     private var ringValue: Double {
@@ -2724,6 +2783,7 @@ struct DiagnosticsView: View {
                         healthCard
                         scanButton
                         messages
+                        CANFaultCard()
                         if obd.hasScanned { results }
                         freezeFrameSection
                         AIMechanicView()
@@ -2734,8 +2794,15 @@ struct DiagnosticsView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .onChange(of: obd.scanToken) { _ in
+                pdfURL = nil
+                confirmClear = false
+                requestedScan = nil
+            }
             .confirmationDialog("Стереть коды неисправностей?", isPresented: $confirmClear, titleVisibility: .visible) {
-                Button("Стереть", role: .destructive) { Task { await obd.clearCodes() } }
+                Button("Стереть", role: .destructive) {
+                    if let id = requestedScan { Task { await obd.clearCodes(confirmedScan: id) } }
+                }
                 Button("Отмена", role: .cancel) {}
             } message: {
                 Text("Вместе с кодами сотрутся данные «стоп-кадра». Сначала сохраните отчёт. Зажигание включено, двигатель заглушен.")
@@ -2822,6 +2889,8 @@ struct DiagnosticsView: View {
                 RingGauge(value: ringValue, title: "", valueText: "", unit: "", color: ringColor, size: 110, lineWidth: 11)
                 if !obd.hasScanned {
                     Image(systemName: "questionmark").font(.title.bold()).foregroundStyle(Theme.text2)
+                } else if obd.codes.isEmpty && (obd.scanIncomplete || obd.milOn) {
+                    Image(systemName: "exclamationmark.triangle").font(.title.bold()).foregroundStyle(Theme.warn)
                 } else if obd.codes.isEmpty {
                     Image(systemName: "checkmark").font(.title.bold()).foregroundStyle(Theme.ok)
                 } else {
@@ -2873,9 +2942,12 @@ struct DiagnosticsView: View {
             Label(e, systemImage: "exclamationmark.triangle.fill")
                 .font(.subheadline).foregroundStyle(Theme.bad).card()
         }
-        if let m = obd.infoMessage {
-            Label(m, systemImage: "checkmark.circle.fill")
-                .font(.subheadline).foregroundStyle(Theme.ok).card()
+            if obd.scanIncomplete {
+                Label("Опрос неполный. Проверьте ответы по адресам CAN.", systemImage: "exclamationmark.triangle")
+                    .font(.subheadline).foregroundStyle(Theme.warn).card()
+            } else if let m = obd.infoMessage {
+                Label(m, systemImage: "info.circle")
+                    .font(.subheadline).foregroundStyle(Theme.text2).card()
         }
     }
 
@@ -2884,7 +2956,12 @@ struct DiagnosticsView: View {
             ForEach(DTCKind.allCases) { kind in
                 let items = obd.codes.filter { $0.kind == kind }
                 SectionHeader(title: kind.title, subtitle: kind.hint)
-                if items.isEmpty {
+                let mode: UInt8 = kind == .stored ? 3 : (kind == .pending ? 7 : 10)
+                if !obd.confirmedDTCModes.contains(mode) || (kind == .stored && items.count < obd.reportedCount) {
+                    Label("Нет полного ответа", systemImage: "questionmark.circle")
+                        .font(.subheadline).foregroundStyle(Theme.warn).card(padding: 14)
+                }
+                if items.isEmpty && obd.confirmedDTCModes.contains(mode) && (kind != .stored || obd.reportedCount == 0) {
                     Label("Нет", systemImage: "checkmark.circle")
                         .font(.subheadline).foregroundStyle(Theme.text2).card(padding: 14)
                 } else {
@@ -2896,7 +2973,7 @@ struct DiagnosticsView: View {
             }
             SectionHeader(title: "Действия")
             ShareLink(item: obd.reportText) {
-                Label("Поделиться текстовым отчётом", systemImage: "square.and.arrow.up")
+                Label("Поделиться отчётом без VIN", systemImage: "square.and.arrow.up")
             }
             .buttonStyle(GhostButtonStyle())
             Button {
@@ -2912,7 +2989,7 @@ struct DiagnosticsView: View {
                 }
                 .buttonStyle(GlowButtonStyle())
             }
-            Button { confirmClear = true } label: {
+            Button { requestedScan = obd.scanToken; confirmClear = true } label: {
                 Label("Стереть ошибки и сбросить Check Engine", systemImage: "trash")
             }
             .buttonStyle(GhostButtonStyle(color: Theme.bad))
@@ -3333,31 +3410,30 @@ extension OBDService {
     /// Выполняет набор запросов к конкретному блоку, затем возвращает адаптер в обычный режим.
     func withECU<T>(request: String, response: String, _ body: () async throws -> T) async throws -> T {
         guard isConnected else { throw OBDError.notConnected }
-        guard isCAN else {
-            throw OBDError.message("Эти функции работают только по шине CAN (UDS). У вашего автомобиля другой протокол.")
+        guard canRead11Bit, ReleaseChecks.address(request), ReleaseChecks.address(response), request != response else {
+            throw OBDError.message("Нужны два разных 11-битных адреса и текущее соединение CAN 11 бит.")
         }
         stopLive()
         return try await exclusive { () async throws -> T in
             do {
                 for setup in ["ATSH\(request)", "ATCRA\(response)"] {
                     let raw = try await command(setup)
-                    guard raw.uppercased().components(separatedBy: .whitespacesAndNewlines).contains("OK") else {
-                        throw OBDError.message("Адаптер не подтвердил адресацию ECU.")
-                    }
+                    try ELMConfigurationPlan.validateAcknowledgement(raw, command: setup)
                 }
                 let result = try await body()
-                await restoreOBDHeaders()
+                try await restoreOBDHeaders()
                 return result
             } catch {
-                await restoreOBDHeaders()
+                if Self.commandSession == sessionID { disconnect() }
                 throw error
             }
         }
     }
 
-    private func restoreOBDHeaders() async {
-        _ = try? await command("ATSH7DF")
-        _ = try? await command("ATCRA")
+    private func restoreOBDHeaders() async throws {
+        for cmd in ["ATSH7DF","ATCRA"] {
+            try ELMConfigurationPlan.validateAcknowledgement(await command(cmd), command: cmd)
+        }
     }
 
     func udsRequest(_ req: [UInt8], timeout: Double = 4) async throws -> [UInt8] {
@@ -3391,10 +3467,6 @@ extension OBDService {
     func readDID(_ did: UInt16) async throws -> [UInt8] {
         let p = try await udsRequest([0x22, UInt8(did >> 8), UInt8(did & 0xFF)])
         return Array(p.dropFirst(3))
-    }
-
-    func writeDID(_ did: UInt16, _ data: [UInt8]) async throws {
-        _ = try await udsRequest([0x2E, UInt8(did >> 8), UInt8(did & 0xFF)] + data, timeout: 8)
     }
 
     func probeECU(_ req: Int) async -> Bool {
@@ -3433,10 +3505,10 @@ extension OBDService {
         guard isConnected else { throw OBDError.notConnected }
         return try await exclusive { () async throws -> Readiness in
             let raw = try await command("0101", timeout: 6)
-            guard let p = payloads(from: raw).first(where: { $0.count >= 6 && $0[0] == 0x41 && $0[1] == 0x01 }) else {
-                throw OBDError.message("Блок не вернул статус мониторов.")
+            guard let p = try? ReleaseChecks.single(raw, pid: 1) else {
+                throw OBDError.message("Нет однозначного статуса мониторов. Проверьте ответы отдельных блоков.")
             }
-            let a = p[2], b = p[3], c = p[4], d = p[5]
+            let a = p[0], b = p[1], c = p[2], d = p[3]
             let diesel = b & 0x08 != 0
             var items: [ReadyItem] = []
             func add(_ name: String, _ supported: Bool, _ incomplete: Bool) {
@@ -3713,8 +3785,8 @@ final class ServiceKit: ObservableObject {
     // Разбор полей
     private func addr(_ s: String) -> String? {
         let t = s.trimmingCharacters(in: .whitespaces).uppercased()
-        guard (1...3).contains(t.count), let v = Int(t, radix: 16), v <= 0x7FF else { return nil }
-        return t
+        guard (1...3).contains(t.count), t.allSatisfy({ $0.isHexDigit }), let v = UInt16(t, radix: 16), v <= 0x7FF else { return nil }
+        return String(format: "%03X", Int(v))
     }
 
     private func parse(_ req: String, _ resp: String, _ id: String, _ mask: String = "01") throws -> (String, String, UInt16, UInt8) {
@@ -3827,7 +3899,6 @@ final class ServiceKit: ObservableObject {
                 (0xF18B, "Дата производства")]
             var items: [InfoItem] = []
             try await obd.withECU(request: r, response: s) { () async throws -> Void in
-                _ = try? await obd.udsRequest([0x10, 0x03])
                 for (did, title) in dids {
                     if let d = try? await obd.readDID(did), !d.isEmpty {
                         items.append(InfoItem(title: title, value: ServiceKit.text(d)))
@@ -3864,7 +3935,6 @@ final class ServiceKit: ObservableObject {
                 do {
                     var items: [InfoItem] = []
                     try await obd.withECU(request: ecu.request, response: ecu.response) { () async throws -> Void in
-                        _ = try? await obd.udsRequest([0x10, 0x03])
                         for (did, title) in dids {
                             if let bytes = try? await obd.readDID(did), !bytes.isEmpty {
                                 items.append(InfoItem(title: title, value: ServiceKit.text(bytes)))
@@ -3926,30 +3996,29 @@ final class ServiceKit: ObservableObject {
                       !(profile.evidenceSource ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                       let from = profile.yearFrom, let to = profile.yearTo, from <= modelYear, to >= modelYear,
                       let requiredMake = profile.vehicleMake?.lowercased(), !requiredMake.isEmpty,
-                      vehicleMake.contains(requiredMake) || requiredMake.contains(vehicleMake),
+                      vehicleMake == requiredMake,
                       let requiredModel = profile.vehicleModel?.lowercased(), !requiredModel.isEmpty,
-                      vehicleModel.contains(requiredModel) || requiredModel.contains(vehicleModel),
+                      vehicleModel == requiredModel,
                       let requiredPart = profile.ecuPartNumber?.trimmingCharacters(in: .whitespacesAndNewlines),
                       !requiredPart.isEmpty else {
                     notes[profile.id] = "Нет подтверждённого профиля для этого автомобиля — заблокировано"
                     continue
                 }
                 if let requiredEngine = profile.engineCode?.lowercased(), !requiredEngine.isEmpty,
-                   !engine.lowercased().contains(requiredEngine) {
+                   engine.lowercased() != requiredEngine {
                     notes[profile.id] = "Код двигателя не совпадает — заблокировано"
                     continue
                 }
                 guard let ecu = self.foundECUs.first(where: { $0.request.caseInsensitiveCompare(profile.requestID) == .orderedSame }),
                       let identifiers = self.ecuInfoByAddress[ecu.request],
                       let part = identifiers.first(where: { $0.title == "Номер детали (производитель)" })?.value,
-                      part.localizedCaseInsensitiveContains(requiredPart) else {
+                      part.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(requiredPart) == .orderedSame else {
                     notes[profile.id] = "Не подтверждён точный номер детали нужного ECU"
                     continue
                 }
                 do {
                     let (rid, response, did, mask) = try self.parse(profile.requestID, profile.responseID, profile.did, profile.mask)
                     let bytes = try await obd.withECU(request: rid, response: response) { () async throws -> [UInt8] in
-                        _ = try? await obd.udsRequest([0x10, 0x03])
                         return try await obd.readDID(did)
                     }
                     guard profile.byteIndex >= 0, profile.byteIndex < bytes.count else {
@@ -3975,7 +4044,6 @@ final class ServiceKit: ObservableObject {
         await run("Чтение состояния…") {
             let (rid, resp, did, mask) = try self.parse(p.requestID, p.responseID, p.did, p.mask)
             let value: [UInt8] = try await obd.withECU(request: rid, response: resp) { () async throws -> [UInt8] in
-                _ = try? await obd.udsRequest([0x10, 0x03])
                 return try await obd.readDID(did)
             }
             guard p.byteIndex >= 0, p.byteIndex < value.count else {
@@ -3985,93 +4053,6 @@ final class ServiceKit: ObservableObject {
             let on = bitsSet == p.bitSetMeansOn
             self.functionStates[p.id] = on
             return on ? "Сейчас: включено" : "Сейчас: выключено"
-        }
-    }
-
-    func setFunction(_ p: FunctionProfile, enable: Bool, obd: OBDService, vehicleMake: String, vehicleModel: String, vehicleYear: String, engine: String) async {
-        await run("Запись настройки…") {
-            let (rid, resp, did, mask) = try self.parse(p.requestID, p.responseID, p.did, p.mask)
-            let actualMake = vehicleMake.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let actualModel = vehicleModel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard p.isVerified == true,
-                  !(p.evidenceSource ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  let requiredMake = p.vehicleMake?.lowercased(), !requiredMake.isEmpty,
-                  actualMake.contains(requiredMake) || requiredMake.contains(actualMake),
-                  let requiredModel = p.vehicleModel?.lowercased(), !requiredModel.isEmpty,
-                  actualModel.contains(requiredModel) || requiredModel.contains(actualModel),
-                  let actualYear = Int(vehicleYear),
-                  let from = p.yearFrom, let to = p.yearTo, from <= actualYear, to >= actualYear,
-                  let requiredPart = p.ecuPartNumber?.trimmingCharacters(in: .whitespacesAndNewlines), !requiredPart.isEmpty,
-                  p.engineCode == nil || p.engineCode!.isEmpty || engine.localizedCaseInsensitiveContains(p.engineCode!) else {
-                throw OBDError.message("Запись заблокирована: профиль не подтверждён для фактической марки, модели, года, двигателя и ECU. Нужен проверенный профиль с источником документации и номером блока.")
-            }
-            try await self.checkVoltage(obd)
-            return try await obd.withECU(request: rid, response: resp) { () async throws -> String in
-                _ = try await obd.udsRequest([0x10, 0x03])
-                let ecuPartBytes = try await obd.readDID(0xF187)
-                let actualPart = ServiceKit.text(ecuPartBytes)
-                guard !ecuPartBytes.isEmpty, actualPart.localizedCaseInsensitiveContains(requiredPart) else {
-                    throw OBDError.message("Запись заблокирована: номер детали ECU не совпадает с профилем. Получено: \(actualPart)")
-                }
-                let original = try await obd.readDID(did)
-                guard p.byteIndex >= 0, p.byteIndex < original.count else {
-                    throw OBDError.message("В блоке данных \(original.count) байт, а в профиле указан байт №\(p.byteIndex). Профиль не подходит этому автомобилю.")
-                }
-                var new = original
-                if enable == p.bitSetMeansOn { new[p.byteIndex] |= mask } else { new[p.byteIndex] &= ~mask }
-                if new == original { return "Функция уже в нужном состоянии, запись не потребовалась." }
-
-                // Сначала резервная копия исходного значения
-                self.backups.insert(CodingBackup(date: Date(), profileName: p.name, requestID: rid, responseID: resp,
-                                                 did: p.did, originalHex: self.hex(original), newHex: self.hex(new)), at: 0)
-
-                try await obd.writeDID(did, new)
-                let check = try await obd.readDID(did)
-                guard check == new else {
-                    throw OBDError.message("Запись выполнена, но проверка не совпала. Восстановите значение из резервной копии (раздел «Резервные копии»).")
-                }
-                self.functionStates[p.id] = enable
-                return "Готово. Выключите зажигание на 1–2 минуты, затем включите — блок применит настройку."
-            }
-        }
-    }
-
-    func rollback(_ b: CodingBackup, obd: OBDService) async {
-        await run("Восстановление значения…") {
-            let (rid, resp, did, _) = try self.parse(b.requestID, b.responseID, b.did)
-            let data = b.originalHex.split(separator: " ").compactMap { UInt8($0, radix: 16) }
-            guard !data.isEmpty else { throw OBDError.message("Резервная копия повреждена.") }
-            try await self.checkVoltage(obd)
-            return try await obd.withECU(request: rid, response: resp) { () async throws -> String in
-                _ = try await obd.udsRequest([0x10, 0x03])
-                try await obd.writeDID(did, data)
-                let check = try await obd.readDID(did)
-                guard check == data else { throw OBDError.message("Значение записано, но проверка не совпала.") }
-                return "Исходное значение восстановлено. Выключите зажигание на 1–2 минуты."
-            }
-        }
-    }
-
-    // Калибровки и адаптации
-    func runRoutine(_ r: RoutineProfile, obd: OBDService) async {
-        await run("Выполнение процедуры…") {
-            let (rid, resp, id, _) = try self.parse(r.requestID, r.responseID, r.routineID)
-            guard r.isVerified == true,
-                  !(r.evidenceSource ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  !(r.ecuPartNumber ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  (r.vehicleMake ?? "").lowercased() == "jeep",
-                  (r.vehicleModel ?? "").lowercased().contains("grand cherokee"),
-                  (r.yearFrom ?? 0) <= 2014, (r.yearTo ?? 9999) >= 2014,
-                  (r.engineCode ?? "").lowercased().contains("pentastar") else {
-                throw OBDError.message("Процедура заблокирована: нет подтверждённой документации и соответствия конкретному ECU Jeep WK2 2014 3.6 Pentastar.")
-            }
-            let opt = r.option.split(separator: " ").compactMap { UInt8($0, radix: 16) }
-            try await self.checkVoltage(obd)
-            return try await obd.withECU(request: rid, response: resp) { () async throws -> String in
-                if r.extendedSession { _ = try await obd.udsRequest([0x10, 0x03]) }
-                let p = try await obd.udsRequest([0x31, 0x01, UInt8(id >> 8), UInt8(id & 0xFF)] + opt, timeout: 20)
-                return "Блок подтвердил запуск. Ответ: \(self.hex(Array(p.prefix(12))))"
-            }
         }
     }
 
@@ -4140,7 +4121,7 @@ struct KitStatus: View {
 
 struct NeedConnection: View {
     var body: some View {
-        Label("Сначала подключитесь к адаптеру на вкладке «Связь».", systemImage: "antenna.radiowaves.left.and.right.slash")
+        Label("Сначала подключитесь к адаптеру на вкладке «Авто».", systemImage: "antenna.radiowaves.left.and.right")
             .font(.subheadline).foregroundStyle(Theme.warn).card()
     }
 }
@@ -4148,7 +4129,7 @@ struct NeedConnection: View {
 struct SafetyNote: View {
     var body: some View {
         Label {
-            Text("Перед началом: подключите зарядное устройство или держите двигатель заведённым, зажигание включено, потребители выключены. Не отключайте адаптер и не закрывайте приложение во время записи.")
+            Text("Доступно чтение. Импортированные профили не дают права на запись и запуск процедур.")
                 .font(.footnote).foregroundStyle(Theme.text2)
         } icon: {
             Image(systemName: "bolt.batteryblock.fill").foregroundStyle(Theme.warn)
@@ -4686,11 +4667,21 @@ struct ReadinessView: View {
         Screen(title: "Готовность к техосмотру") {
             if !obd.isConnected { NeedConnection() }
             Button {
+                let id = obd.sessionID
                 Task {
-                    loading = true; error = nil
-                    do { result = try await obd.readReadiness(); Haptics.success() }
-                    catch { self.error = error.localizedDescription; Haptics.warning() }
-                    loading = false
+                    guard id == obd.sessionID else { return }
+                    loading = true; error = nil; result = nil
+                    defer { if id == obd.sessionID { loading = false } }
+                    do {
+                        let value = try await obd.readReadiness()
+                        guard id == obd.sessionID, obd.isConnected else { return }
+                        result = value
+                        Haptics.success()
+                    } catch {
+                        guard id == obd.sessionID else { return }
+                        self.error = error.localizedDescription
+                        Haptics.warning()
+                    }
                 }
             } label: {
                 HStack(spacing: 10) {
@@ -4698,7 +4689,7 @@ struct ReadinessView: View {
                     Text("Проверить мониторы")
                 }
             }
-            .buttonStyle(GlowButtonStyle()).dim(!obd.isConnected || loading)
+            .buttonStyle(GlowButtonStyle()).dim(!obd.isConnected || loading || obd.isWorking)
 
             if let e = error {
                 Label(e, systemImage: "exclamationmark.triangle.fill").font(.subheadline).foregroundStyle(Theme.bad).card()
@@ -4709,8 +4700,8 @@ struct ReadinessView: View {
                     Pill(text: r.milOn ? "Check Engine горит" : "Check Engine не горит",
                          color: r.milOn ? Theme.warn : Theme.ok,
                          icon: r.milOn ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                    Pill(text: notReady == 0 ? "Все готовы" : "Не готово: \(notReady)",
-                         color: notReady == 0 ? Theme.ok : Theme.warn)
+                    Pill(text: r.items.isEmpty ? "Нет данных" : (notReady == 0 ? "Все готовы" : "Не готово · \(notReady)"),
+                         color: !r.items.isEmpty && notReady == 0 ? Theme.ok : Theme.warn)
                     Spacer()
                 }
                 VStack(spacing: 12) {
@@ -4729,6 +4720,7 @@ struct ReadinessView: View {
                     .font(.footnote).foregroundStyle(Theme.text2).padding(.horizontal, 4)
             }
         }
+        .onChange(of: obd.sessionID) { _ in result = nil; error = nil; loading = false }
     }
 }
 
@@ -5205,16 +5197,6 @@ struct WK2VehicleCatalogView: View {
 
 // MARK: - Скрытые функции (кодирование по профилям)
 
-enum CodingAction: Identifiable {
-    case write(FunctionProfile, Bool)
-    case rollback(CodingBackup)
-    var id: String {
-        switch self {
-        case .write(let p, let e): return "w\(p.id)\(e)"
-        case .rollback(let b): return "r\(b.id)"
-        }
-    }
-}
 
 // MARK: - Идентификация автомобиля для подбора совместимых профилей
 
@@ -5247,6 +5229,11 @@ struct VehicleIdentityCard: View {
                 }
             }
             Text(vinDecodeStatus).font(.caption).foregroundStyle(Theme.text2)
+            if !obd.vin.isEmpty {
+                Button("Передать VIN в NHTSA vPIC и заполнить данные") {
+                    Task { await decodeConnectedVehicleVIN() }
+                }.font(.caption)
+            }
             HStack(spacing: 10) {
                 TextField("Марка", text: $make).fieldStyle()
                 TextField("Модель / поколение", text: $model).fieldStyle()
@@ -5256,11 +5243,11 @@ struct VehicleIdentityCard: View {
                 TextField("Двигатель / объём", text: $engine).fieldStyle()
             }
             TextField("Комплектация (если известна)", text: $trim).fieldStyle()
-            Text("После считывания VIN приложение определяет базовые сведения о машине и выбирает только подходящие справочные профили. VIN не раскрывает полный список установленного оборудования и не доказывает, что конкретная функция доступна для записи.")
+            Text("Укажите сведения вручную или запросите онлайн-поиск. Данные профиля не подтверждают установленное оборудование.")
                 .font(.caption).foregroundStyle(Theme.text2)
         }
         .card()
-        .task(id: obd.vin) { await decodeConnectedVehicleVIN() }
+        .onChange(of: obd.vin) { _ in decodedVIN = ""; vinDecodeStatus = "Онлайн-поиск выключен" }
     }
 
     @MainActor private func decodeConnectedVehicleVIN() async {
@@ -5280,7 +5267,8 @@ struct VehicleIdentityCard: View {
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let rows = root["Results"] as? [[String: Any]],
-                  let row = rows.first else { throw URLError(.cannotParseResponse) }
+                  let row = rows.first, (row["VIN"] as? String)?.uppercased() == cleanVIN,
+                  row["ErrorCode"] as? String == "0" else { throw URLError(.cannotParseResponse) }
             let decodedMake = (row["Make"] as? String ?? "").trimmingCharacters(in: .whitespaces)
             let decodedModel = (row["Model"] as? String ?? "").trimmingCharacters(in: .whitespaces)
             let decodedYear = (row["ModelYear"] as? String ?? "").trimmingCharacters(in: .whitespaces)
@@ -5308,7 +5296,6 @@ struct VehicleIdentityCard: View {
 struct CodingView: View {
     @EnvironmentObject var obd: OBDService
     @EnvironmentObject var kit: ServiceKit
-    @State private var pending: CodingAction?
     @State private var showAdd = false
     @State private var showImport = false
 
@@ -5407,8 +5394,7 @@ struct CodingView: View {
                         Text("\(b.date.formatted(date: .abbreviated, time: .shortened)) · блок \(b.requestID) · DID \(b.did)")
                             .font(.caption).foregroundStyle(Theme.text2)
                         Text(b.originalHex).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.text2).lineLimit(2)
-                        Button { pending = .rollback(b) } label: { Label("Вернуть исходное значение", systemImage: "arrow.uturn.backward") }
-                            .buttonStyle(GhostButtonStyle(color: Theme.warn)).dim(blocked)
+                        Text("Восстановление отключено").font(.caption).foregroundStyle(Theme.warn)
                     }
                     .card()
                 }
@@ -5416,28 +5402,6 @@ struct CodingView: View {
         }
         .sheet(isPresented: $showAdd) { FunctionEditor() }
         .sheet(isPresented: $showImport) { ImportSheet() }
-        .sheet(item: $pending) { a in
-            switch a {
-            case .write(let p, let enable):
-                ConfirmSheet(title: "\(enable ? "Включить" : "Выключить"): \(p.name)",
-                             details: "Будет изменено значение в блоке \(p.requestID) (DID \(p.did), байт \(p.byteIndex), маска \(p.mask)). Исходное значение сохранится в резервной копии.",
-                             actionTitle: enable ? "Включить" : "Выключить") {
-                    Task {
-                        await kit.setFunction(p, enable: enable, obd: obd,
-                            vehicleMake: UserDefaults.standard.string(forKey: "vehicle.make") ?? "",
-                            vehicleModel: UserDefaults.standard.string(forKey: "vehicle.model") ?? "",
-                            vehicleYear: UserDefaults.standard.string(forKey: "vehicle.year") ?? "",
-                            engine: UserDefaults.standard.string(forKey: "vehicle.engine") ?? "")
-                    }
-                }
-            case .rollback(let b):
-                ConfirmSheet(title: "Вернуть исходное значение",
-                             details: "В блок \(b.requestID) (DID \(b.did)) будет записано значение: \(b.originalHex)",
-                             actionTitle: "Восстановить") {
-                    Task { await kit.rollback(b, obd: obd) }
-                }
-            }
-        }
     }
 
     private func functionCard(_ f: FunctionProfile) -> some View {
@@ -5463,10 +5427,7 @@ struct CodingView: View {
             HStack(spacing: 8) {
                 Button { Task { await kit.readFunction(f, obd: obd) } } label: { Text("Прочитать") }
                     .buttonStyle(GhostButtonStyle()).dim(blocked)
-                Button { pending = .write(f, true) } label: { Text("Вкл") }
-                    .buttonStyle(GhostButtonStyle(color: Theme.ok)).dim(blocked || kit.functionMatchNotes[f.id]?.hasPrefix("Подтверждено") != true)
-                Button { pending = .write(f, false) } label: { Text("Выкл") }
-                    .buttonStyle(GhostButtonStyle(color: Theme.warn)).dim(blocked || kit.functionMatchNotes[f.id]?.hasPrefix("Подтверждено") != true)
+                Text("Только чтение").font(.caption).foregroundStyle(Theme.text2)
             }
         }
         .card()
@@ -5548,7 +5509,6 @@ struct FunctionEditor: View {
 struct CalibrationView: View {
     @EnvironmentObject var obd: OBDService
     @EnvironmentObject var kit: ServiceKit
-    @State private var pending: RoutineProfile?
     @State private var showImport = false
     @State private var showAdd = false
 
@@ -5561,7 +5521,7 @@ struct CalibrationView: View {
             SafetyNote()
 
             Label {
-                Text("Процедуры вроде калибровки угла руля, адаптации дросселя или регистрации АКБ у каждой марки имеют свои идентификаторы. Добавьте профиль из документации на вашу модель — приложение выполнит его и покажет ответ блока.")
+                Text("Профили доступны для просмотра. Импорт не разрешает запуск процедур или изменение блока.")
                     .font(.footnote).foregroundStyle(Theme.text2)
             } icon: { Image(systemName: "info.circle").foregroundStyle(Theme.accent) }
             .card()
@@ -5588,8 +5548,7 @@ struct CalibrationView: View {
                     }
                     Text("Блок \(r.requestID) · процедура \(r.routineID)")
                         .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.text2)
-                    Button { pending = r } label: { Label("Запустить", systemImage: "play.fill") }
-                        .buttonStyle(GlowButtonStyle()).dim(blocked)
+                    Label("Только просмотр", systemImage: "lock").foregroundStyle(Theme.text2)
                 }
                 .card()
                 .contextMenu {
@@ -5603,13 +5562,6 @@ struct CalibrationView: View {
         }
         .sheet(isPresented: $showAdd) { RoutineEditor() }
         .sheet(isPresented: $showImport) { ImportSheet() }
-        .sheet(item: $pending) { r in
-            ConfirmSheet(title: "Запустить: \(r.name)",
-                         details: "Выполните шаги из списка. Процедура будет отправлена блоку \(r.requestID) (ID \(r.routineID)).",
-                         actionTitle: "Запустить") {
-                Task { await kit.runRoutine(r, obd: obd) }
-            }
-        }
     }
 }
 
@@ -6152,6 +6104,67 @@ struct AddGarageVehicleView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Отмена") { dismiss() }.foregroundStyle(Theme.accent)
+                }
+            }
+        }
+    }
+}
+
+private struct CANFaultCard: View {
+    @EnvironmentObject private var obd: OBDService
+    @State private var snapshot: ResponderDiagnostics?
+    @State private var reading = false
+    @State private var message = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Ошибки по адресам CAN", subtitle: "Стандартные ответы OBD-II · 11 и 29 бит")
+            if !obd.canReadResponderCodes {
+                Text(obd.isConnected ? "Текущий протокол не передаёт адреса CAN. Используйте обычное чтение ошибок." : "После подключения по CAN здесь можно проверить ответы каждого адреса отдельно.")
+                    .font(.footnote).foregroundStyle(Theme.text2)
+            } else {
+                Button(action: scan) {
+                    Label(reading ? "Опрос адресов…" : "Проверить ответы по адресам", systemImage: "point.3.connected.trianglepath.dotted")
+                }.buttonStyle(GhostButtonStyle()).disabled(reading || obd.isWorking)
+                if !message.isEmpty { Text(message).foregroundStyle(Theme.warn).font(.footnote) }
+                if let data = snapshot, data.session == obd.sessionID {
+                    Text("Опрос · " + data.date.formatted(date: .abbreviated, time: .standard))
+                        .font(.caption).foregroundStyle(Theme.text2)
+                    if !data.rejected.isEmpty {
+                        Text("Некорректные ответы · " + data.rejected.joined(separator: ", "))
+                            .foregroundStyle(Theme.warn).font(.footnote)
+                    }
+                    ForEach(data.rows) { row in
+                        Divider()
+                        Text("CAN " + row.id).font(.headline.monospaced()).foregroundStyle(Theme.accent)
+                        Text(row.lines.joined(separator: "\n")).font(.subheadline)
+                            .foregroundStyle(row.warning ? Theme.warn : Color.white).textSelection(.enabled)
+                    }
+                    Text("Адрес ответа не определяет назначение блока. «Нет ответа» не исключает наличие ошибок.")
+                        .font(.caption).foregroundStyle(Theme.text2)
+                    ShareLink(item: data.report) { Label("Поделиться без VIN", systemImage: "square.and.arrow.up") }
+                }
+            }
+        }.card()
+        .onChange(of: obd.sessionID) { _ in snapshot = nil; message = ""; reading = false }
+        .onChange(of: obd.scanToken) { _ in snapshot = nil; message = "" }
+    }
+
+    private func scan() {
+        let id = obd.sessionID
+        let token = obd.scanToken
+        reading = true
+        snapshot = nil
+        message = ""
+        Task { @MainActor in
+            defer { if id == obd.sessionID { reading = false } }
+            guard id == obd.sessionID, token == obd.scanToken else { return }
+            do {
+                let value = try await obd.responderCodes()
+                if id == obd.sessionID, token == obd.scanToken { snapshot = value }
+            } catch {
+                if id == obd.sessionID {
+                    message = "Нет подтверждённых ответов. Проверьте подключение и поддержку вывода заголовков CAN."
                 }
             }
         }
