@@ -48,6 +48,15 @@ public struct ReadOnlyELMResponseBridge {
         return result
     }
 
+    /// Normalizes a complete ELM command reply (including optional echo and final
+    /// prompt) before passing strictly validated CAN frames into the pipeline.
+    public mutating func receiveELMCommandReply(_ raw: String, expectedCommand: String,
+                                                now: TimeInterval) throws -> RequestResult? {
+        guard expectedResponseAddress != nil else { throw BridgeError.noActiveRequest }
+        let normalized = try ELM327TranscriptNormalizer.normalize(raw, expectedCommand: expectedCommand)
+        return try receiveCompletedTranscript(normalized, now: now)
+    }
+
     @discardableResult
     public mutating func expire(now: TimeInterval) -> [UInt32] {
         let expired = discovery.expire(now: now)
