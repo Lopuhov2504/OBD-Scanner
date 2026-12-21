@@ -711,6 +711,20 @@ struct ProfessionalWorkspaceView: View {
             Text("Ссылки на ECU в документах: \(DocumentedECUIndex.entries.count)")
             Text("Подтверждённые соответствия ECU + протокол: \(summary.documentedECUCount)")
             Text("Проверено на автомобилях: \(summary.vehicleTestedCount)")
+            if !ECUCommunityAddressIndex.references(brand: brand).isEmpty {
+                DisclosureGroup("Справочные адреса CAN (не проверены на автомобиле)") {
+                    ForEach(ECUCommunityAddressIndex.references(brand: brand)) { row in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(row.name).font(.subheadline.bold())
+                            Text(row.addressSummary).font(.system(size: 12, design: .monospaced))
+                            Text("Модель, шина, скорость и протокол ECU требуют подтверждения.")
+                            if let url = URL(string: row.source) {
+                                Link("Источник: arduino-psa-diag", destination: url)
+                            }
+                        }.proField()
+                    }
+                }
+            }
             DisclosureGroup("Покрытие заводских ECU по маркам") {
                 ForEach(ECUFactoryCoverage.current, id: \.brand) { row in
                     VStack(alignment: .leading, spacing: 3) {
