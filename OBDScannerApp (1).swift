@@ -601,6 +601,10 @@ final class OBDService: ObservableObject {
     @TaskLocal private static var commandSession: UUID?
     private var isCAN = false
     private var standardOBDEvidence: StandardOBDSessionEvidence?
+    var observedStandardProtocolCode: String? {
+        guard isConnected, let evidence = standardOBDEvidence, evidence.sessionID == sessionID else { return nil }
+        return evidence.observation.selectedProtocol.rawValue
+    }
     private var buffer = ""
     private var waiter: CheckedContinuation<String, Error>?
     private var timeoutTask: Task<Void, Never>?

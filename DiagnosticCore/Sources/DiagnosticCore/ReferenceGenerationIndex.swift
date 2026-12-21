@@ -30,7 +30,16 @@ public enum ReferenceGenerationIndex {
         .init(brand: "Jeep", model: "Grand Cherokee", code: "WK2", firstReferenceYear: 2011, lastReferenceYear: 2021, source: "https://en.wikipedia.org/wiki/Jeep_Grand_Cherokee"),
         .init(brand: "Peugeot", model: "308", code: "T7", firstReferenceYear: 2008, lastReferenceYear: 2014, source: "https://www.azfilter.jp/catalogue/31364"),
         .init(brand: "Peugeot", model: "308", code: "T9", firstReferenceYear: 2014, lastReferenceYear: 2020, source: "https://www.azfilter.jp/catalogue/31364"),
-        .init(brand: "Citroën", model: "C4", code: "B7", firstReferenceYear: 2011, lastReferenceYear: 2017, source: "https://www.autoexpress.co.uk/citroen/c4/95577/used-citroen-c4-review")
+        .init(brand: "Citroën", model: "C4", code: "B7", firstReferenceYear: 2011, lastReferenceYear: 2017, source: "https://www.autoexpress.co.uk/citroen/c4/95577/used-citroen-c4-review"),
+        .init(brand: "Alfa Romeo", model: "Tonale", code: "Серия 2022", firstReferenceYear: 2022, lastReferenceYear: 2022, source: "https://www.media.stellantis.com/em-en/alfa-romeo/press/alfa-romeo-tonale-hybrid-everything-that-energy-moves"),
+        .init(brand: "Fiat / Fiat Professional", model: "500X", code: "Рестайлинг 2018", firstReferenceYear: 2018, lastReferenceYear: 2018, source: "https://www.media.stellantis.com/em-en/fiat/press/new-fiat-500x-back-to-the-future-with-new-engines-and-new-technologies"),
+        .init(brand: "Lancia", model: "Ypsilon", code: "Серия 2024", firstReferenceYear: 2024, lastReferenceYear: 2024, source: "https://www.media.stellantis.com/em-en/lancia/press/now-available-in-italy-new-lancia-ypsilon-edizione-limitata-cassina-with-both-hybrid-and-electric-powertrain"),
+        .init(brand: "Abarth", model: "600e", code: "Серия 2024", firstReferenceYear: 2024, lastReferenceYear: 2024, source: "https://www.media.stellantis.com/em-en/abarth/press/the-new-abarth-600e-the-most-powerful-abarth-ever-tested-on-the-racetrack-and-ready-for-daily-driving-fun"),
+        .init(brand: "Dodge / RAM", model: "Hornet", code: "Серия MY2023", firstReferenceYear: 2023, lastReferenceYear: 2023, source: "https://www.dodge.com/eu-shared/2023/hornet/performance.html"),
+        .init(brand: "Chrysler", model: "Pacifica", code: "Серия MY2017", firstReferenceYear: 2017, lastReferenceYear: 2017, source: "https://www.prnewswire.com/news-releases/all-new-gasoline-powered-2017-chrysler-pacifica-offers-unsurpassed-fuel-economy-greener-ownership-experience-300232571.html"),
+        .init(brand: "Jeep", model: "Avenger", code: "Серия Avenger", firstReferenceYear: 2023, lastReferenceYear: 2023, source: "https://www.media.stellantis.com/pl-pl/jeep/press/nowy-jeep-avenger-jest-odbiciem-wartosci-marki-takich-jak-wolnosc-przygoda-autentycznosc-i-pasja"),
+        .init(brand: "Peugeot", model: "208", code: "Серия 2019", firstReferenceYear: 2019, lastReferenceYear: 2019, source: "https://www.media.stellantis.com/uk-en/peugeot/press/all-new-peugeot-208-and-e-208-prices-and-specifications-announced"),
+        .init(brand: "Citroën", model: "C3", code: "Рестайлинг 2020", firstReferenceYear: 2020, lastReferenceYear: 2020, source: "https://www.media.stellantis.com/em-en/citroen/press/new-citroen-c3-ever-more-personality-and-comfort")
     ]
 
     public static func generations(brand: String, model: String) -> [ReferenceGeneration] {

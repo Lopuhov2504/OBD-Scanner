@@ -41,6 +41,10 @@ struct ProfessionalWorkspaceView: View {
     @State private var showBrandSelector = false
     @State private var showModelSelector = false
     @State private var modelSearch = ""
+    @State private var onlineYear = "2020"
+    @State private var onlineModels: [OnlineModelReference] = []
+    @State private var onlineLoading = false
+    @State private var onlineStatus = ""
     @State private var vinInput = ""
     @State private var vinSuggestion: VINVehicleSuggestion?
     @State private var vinStatus = ""
@@ -139,6 +143,35 @@ struct ProfessionalWorkspaceView: View {
             .sheet(isPresented: $showModelSelector) {
                 NavigationStack {
                     List {
+                        Section("NHTSA vPIC · справочник США") {
+                            TextField("Модельный год (с 1996)", text: $onlineYear)
+                                .keyboardType(.numberPad)
+                                .disabled(onlineLoading)
+                                .onChange(of: onlineYear) { _ in
+                                    onlineModels = []
+                                    onlineStatus = ""
+                                }
+                            Button(onlineLoading ? "Загрузка…" : "Загрузить модели по году") {
+                                Task { await loadOnlineModels() }
+                            }
+                            .disabled(onlineLoading || !(Int(onlineYear).map { (1996...2100).contains($0) } ?? false))
+                            if !onlineStatus.isEmpty { Text(onlineStatus).font(.caption) }
+                            ForEach(onlineModels.filter {
+                                modelSearch.isEmpty || $0.model.localizedCaseInsensitiveContains(modelSearch)
+                            }) { item in
+                                Button {
+                                    model = item.model
+                                    generation = ""
+                                    year = String(item.modelYear)
+                                    clearPowertrain()
+                                    showModelSelector = false
+                                    modelSearch = ""
+                                } label: {
+                                    Text("\(item.model) · \(item.modelYear)")
+                                }
+                            }
+                        }
+                        Section("Встроенный каталог") {
                         ForEach(ReferenceVehicleIndex.models(for: brand, matching: modelSearch)) { entry in
                             Button {
                                 if model != entry.model {
@@ -157,6 +190,7 @@ struct ProfessionalWorkspaceView: View {
                                 }
                             }
                         }
+                        }
                     }
                     .searchable(text: $modelSearch, prompt: "Поиск модели")
                     .navigationTitle(brand)
@@ -172,7 +206,11 @@ struct ProfessionalWorkspaceView: View {
                                     connected: obd.isConnected,
                                     associations: ProCatalog.families.first(where: { $0.0 == ecu })
                                         .flatMap { VehicleECUFamily(rawValue: $0.1) }
-                                        .map { associations(for: $0) } ?? [])
+                                        .map { associations(for: $0) } ?? [],
+                                    documented: ProCatalog.families.first(where: { $0.0 == ecu })
+                                        .flatMap { VehicleECUFamily(rawValue: $0.1) }
+                                        .map { DocumentedECUIndex.references(brand: brand, model: model,
+                                            year: Int(year), family: $0) } ?? [])
             }
         }
     }
@@ -193,6 +231,32 @@ struct ProfessionalWorkspaceView: View {
                 .font(.subheadline)
                 .foregroundStyle(Theme.text2)
         }
+    }
+
+    @MainActor private func loadOnlineModels() async {
+        guard !onlineLoading, let requestedYear = Int(onlineYear) else { return }
+        let requestedBrand = brand
+        onlineLoading = true
+        onlineModels = []
+        onlineStatus = ""
+        defer { onlineLoading = false }
+        var result: [OnlineModelReference] = []
+        var failures = 0
+        for make in OnlineVehicleCatalog.makes(for: requestedBrand) {
+            do {
+                guard let url = OnlineVehicleCatalog.url(make: make, year: requestedYear) else { continue }
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 20
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                    throw URLError(.badServerResponse)
+                }
+                result += try OnlineVehicleCatalog.decode(data, make: make, year: requestedYear)
+            } catch { failures += 1 }
+        }
+        guard brand == requestedBrand, Int(onlineYear) == requestedYear, showModelSelector else { return }
+        onlineModels = result.sorted { $0.model.localizedStandardCompare($1.model) == .orderedAscending }
+        onlineStatus = "Найдено: \(result.count). Ошибок запросов: \(failures). Данные не подтверждают диагностическую совместимость."
     }
 
     private func setYear(_ value: String) {
@@ -289,6 +353,11 @@ struct ProfessionalWorkspaceView: View {
             .tint(Theme.accent)
             Button {
                 modelSearch = ""
+                onlineModels = []
+                onlineStatus = ""
+                if let chosenYear = Int(year), (1996...2100).contains(chosenYear) {
+                    onlineYear = year
+                }
                 showModelSelector = true
             } label: {
                 HStack {
@@ -497,6 +566,12 @@ struct ProfessionalWorkspaceView: View {
             Label(obd.isConnected ? "Адаптер подключён" : "Нет соединения с адаптером",
                   systemImage: obd.isConnected ? "checkmark.circle.fill" : "antenna.radiowaves.left.and.right")
                 .foregroundStyle(obd.isConnected ? Theme.ok : Theme.text2)
+            if let code = obd.observedStandardProtocolCode {
+                Text("Наблюдаемый протокол OBD-II: " + code)
+                    .font(.caption)
+                Text("Протокол текущего соединения не является протоколом каждого ECU.")
+                    .font(.caption).foregroundStyle(Theme.text2)
+            }
             Button {
                 adapterInspectionRunning = true
                 adapterInspection = ""
@@ -536,7 +611,8 @@ struct ProfessionalWorkspaceView: View {
             Text("Поколения: \(summary.generationCount) · варианты двигателей: \(summary.powertrainCount)")
             Text("Модели с поколениями: \(summary.modelsWithGenerations) из \(summary.modelCount)")
             Text("Модели с двигателями: \(summary.modelsWithPowertrains) из \(summary.modelCount)")
-            Text("Документированные ECU: \(summary.documentedECUCount)")
+            Text("Ссылки на ECU в документах: \(DocumentedECUIndex.entries.count)")
+            Text("Подтверждённые соответствия ECU + протокол: \(summary.documentedECUCount)")
             Text("Проверено на автомобилях: \(summary.vehicleTestedCount)")
             Text("Количество справочных записей не равно подтверждённой диагностической совместимости.")
                 .foregroundStyle(Theme.warn)
@@ -573,6 +649,7 @@ private struct ProfessionalECUView: View {
     let model: String
     let connected: Bool
     let associations: [VehicleECUAssociation]
+    let documented: [DocumentedECUReference]
 
     private let sections: [(String, String)] = [
         ("Ошибки DTC", "Стандартные ошибки OBD-II доступны в основной вкладке «Диагностика». Расширенные ошибки этого ECU пока не реализованы."),
@@ -597,6 +674,15 @@ private struct ProfessionalECUView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
 
+                ForEach(documented) { item in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.name).font(.headline)
+                        Text(item.condition).font(.caption)
+                        Text("Упомянут в документе; протокол и установка на данном VIN не подтверждены.")
+                            .font(.caption).foregroundStyle(Theme.warn)
+                        if let url = URL(string: item.source) { Link("Документ производителя", destination: url) }
+                    }.proCard()
+                }
                 if associations.isEmpty {
                     Text("ECU и протокол: не подтверждены для выбранного профиля.")
                         .font(.caption).foregroundStyle(Theme.warn)
