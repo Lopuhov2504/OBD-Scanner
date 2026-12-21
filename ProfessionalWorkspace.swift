@@ -729,6 +729,25 @@ struct ProfessionalWorkspaceView: View {
                     }
                 }
             }
+            if !ECUVariantCaptureIndex.references(brand: brand, model: model).isEmpty {
+                DisclosureGroup("Протоколы из опубликованных измерений") {
+                    ForEach(ECUVariantCaptureIndex.references(brand: brand, model: model)) { row in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(row.variant).font(.subheadline.bold())
+                            Text(row.summary)
+                            Text("Стороннее измерение; год, рынок и комплектация не подтверждены. Автоопрос отключён.")
+                            if let url = URL(string: row.source) { Link("Источник измерения", destination: url) }
+                        }.proField()
+                    }
+                }
+            }
+            DisclosureGroup("Стандартные идентификаторы UDS") {
+                ForEach(UDSIdentificationReference.entries) { row in
+                    Text(row.display)
+                }
+                Text("Поддержка и формат каждого DID требуют подтверждения для конкретного ECU.")
+                    .foregroundStyle(Theme.warn)
+            }
             DisclosureGroup("Покрытие заводских ECU по маркам") {
                 ForEach(ECUFactoryCoverage.current, id: \.brand) { row in
                     VStack(alignment: .leading, spacing: 3) {
