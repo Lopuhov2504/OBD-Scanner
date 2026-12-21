@@ -17,6 +17,20 @@ public struct StandardECUDiscoveryReport: Equatable {
     public let headerlessReplyCount: Int?
 }
 
+public enum StandardECUDiscoveryProgress: String {
+    case checkingProtocol, configuring, reading, retrying, restoring, validating
+    public var title: String {
+        switch self {
+        case .checkingProtocol: return "Проверка протокола"
+        case .configuring: return "Настройка формата ответа"
+        case .reading: return "Опрос стандартных ECU"
+        case .retrying: return "Повторный опрос"
+        case .restoring: return "Восстановление настроек"
+        case .validating: return "Проверка результата"
+        }
+    }
+}
+
 public enum StandardECUDiscoveryError: Error, Equatable {
     case unsupportedProtocol
     case invalidResponse
@@ -74,7 +88,8 @@ public enum StandardECUDiscovery {
                            sessionID: UUID,
                            sessionIsCurrent: () -> Bool,
                            send: (String) async throws -> String,
-                           invalidate: () -> Void) async throws -> StandardECUDiscoveryReport {
+                           invalidate: () -> Void,
+                           progress: (StandardECUDiscoveryProgress) -> Void = { _ in }) async throws -> StandardECUDiscoveryReport {
         func checked(_ command: String) async throws -> String {
             try Task.checkCancellation()
             guard sessionIsCurrent() else { throw StandardECUDiscoveryError.sessionChanged }
@@ -83,13 +98,16 @@ public enum StandardECUDiscovery {
             guard sessionIsCurrent() else { throw StandardECUDiscoveryError.sessionChanged }
             return response
         }
+        progress(.checkingProtocol)
         let observation = try ELMProtocolObservation(reply: await checked("ATDPN"))
         guard initial.isCurrent(sessionID, observation: observation) else {
             if sessionIsCurrent() { invalidate() }
             throw StandardECUDiscoveryError.sessionChanged
         }
         if LegacyOBDExchange.supports(observation.selectedProtocol) {
+            progress(.reading)
             let raw = try await checked("0100")
+            progress(.validating)
             let rows = try LegacyOBDExchange.decode(body: raw, pid: 0, observation: observation)
             return .init(protocolCode: observation.selectedProtocol.rawValue,
                 responders: [], headerlessReplyCount: rows.count)
@@ -98,18 +116,22 @@ public enum StandardECUDiscovery {
             throw StandardECUDiscoveryError.unsupportedProtocol
         }
         do {
+            progress(.configuring)
             for command in ["ATS1", "ATH1"] {
                 try ELMConfigurationPlan.validateAcknowledgement(await checked(command), command: command)
             }
+            progress(.reading)
             let first = try await checked("0100")
             // Retry only an explicit adapter NO DATA prompt, once. Never retry
             // malformed frames, a lost session, or transport timeouts.
             let raw: String
             if first.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "NO DATA" {
+                progress(.retrying)
                 raw = try await checked("0100")
             } else { raw = first }
             // Restore the exact application's normal headerless format before
             // parsing or exposing results. Never leave standard polling in ATH1.
+            progress(.restoring)
             for command in ["ATH0", "ATS0"] {
                 try ELMConfigurationPlan.validateAcknowledgement(await checked(command), command: command)
             }
@@ -117,6 +139,7 @@ public enum StandardECUDiscovery {
             guard initial.isCurrent(sessionID, observation: after) else {
                 throw StandardECUDiscoveryError.sessionChanged
             }
+            progress(.validating)
             return try parseCAN(raw, observation: observation)
         } catch {
             if sessionIsCurrent() { invalidate() }

@@ -623,6 +623,10 @@ struct ProfessionalWorkspaceView: View {
             }
             .buttonStyle(.borderedProminent).tint(Theme.accent)
             .disabled(!obd.isConnected || obd.isWorking || discoveryRunning)
+            if discoveryRunning {
+                ProgressView(obd.ecuDiscoveryProgress?.title ?? "Подготовка опроса")
+                    .tint(Theme.accent)
+            }
             if let report = obd.ecuDiscoveryReport, obd.isConnected {
                 ShareLink(item: ECUDiscoveryReporting.text(report: report, scope: diagnosticScope,
                     catalog: .production)) {

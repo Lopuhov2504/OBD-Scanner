@@ -594,6 +594,7 @@ final class OBDService: ObservableObject {
     @Published var freezeFrame: [FreezeFrameItem] = []
     @Published var supportedOBDPIDs: [OBDPIDCapability] = []
     @Published private(set) var ecuDiscoveryReport: StandardECUDiscoveryReport?
+    @Published private(set) var ecuDiscoveryProgress: StandardECUDiscoveryProgress?
 
     @Published private(set) var linkKind: LinkKind?
     private var transport: OBDTransport?
@@ -728,6 +729,7 @@ final class OBDService: ObservableObject {
         isCAN = false
         standardOBDEvidence = nil
         ecuDiscoveryReport = nil
+        ecuDiscoveryProgress = nil
         protocolName = ""
         connectedAdapterName = ""
         vin = ""
@@ -858,7 +860,7 @@ final class OBDService: ObservableObject {
         guard isConnected, !isWorking else { throw OBDError.notConnected }
         stopLive()
         isWorking = true
-        defer { isWorking = false }
+        defer { isWorking = false; ecuDiscoveryProgress = nil }
         ecuDiscoveryReport = nil
         let report = try await exclusive {
             let id = sessionID
@@ -868,7 +870,8 @@ final class OBDService: ObservableObject {
             return try await StandardECUDiscovery.run(initial: evidence, sessionID: id,
                 sessionIsCurrent: { self.sessionID == id && self.isConnected },
                 send: { text in try await self.command(text, timeout: 8) },
-                invalidate: { if self.sessionID == id { self.disconnect() } })
+                invalidate: { if self.sessionID == id { self.disconnect() } },
+                progress: { if self.sessionID == id { self.ecuDiscoveryProgress = $0 } })
         }
         ecuDiscoveryReport = report
     }
