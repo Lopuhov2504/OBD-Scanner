@@ -601,6 +601,8 @@ final class OBDService: ObservableObject {
     private var sessionID = UUID()
     private var sessionTask: Task<Void, Never>?
     @Published var automaticReconnect = false
+    @Published var preferredStandardProtocol: StandardProtocolSelection = .automatic
+    private var connectionProtocolSelection: StandardProtocolSelection = .automatic
     private var recoveryTask: Task<Void, Never>?
     private var recoveryEndpoint: RecoveryEndpoint?
     private enum RecoveryEndpoint { case ble(BLEDevice), wifi(String, UInt16) }
@@ -672,6 +674,7 @@ final class OBDService: ObservableObject {
 
     private func beginConnection(_ t: OBDTransport, kind: LinkKind, status message: String) -> UUID {
         disconnect()
+        connectionProtocolSelection = preferredStandardProtocol
         let id = sessionID
         transport = t
         linkKind = kind
@@ -712,6 +715,7 @@ final class OBDService: ObservableObject {
     private func recoverClosedLink(id: UUID) {
         guard sessionID == id else { return }
         let endpoint = recoveryEndpoint
+        let previousProtocol = connectionProtocolSelection
         let permitted = LinkRecoveryPolicy.permits(optedIn: automaticReconnect, connected: isConnected,
             busy: busy || isWorking, commandPending: waiter != nil, liveRunning: liveRunning)
         failConnect("Соединение с адаптером потеряно. Подключитесь снова.", id: id)
@@ -721,7 +725,8 @@ final class OBDService: ObservableObject {
         recoveryTask = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
             guard let self, !Task.isCancelled, self.sessionID == disconnectedID,
-                  self.automaticReconnect, !self.isConnecting, !self.isConnected,
+                  self.automaticReconnect, self.preferredStandardProtocol == previousProtocol,
+                  !self.isConnecting, !self.isConnected,
                   !self.busy, !self.isWorking else { return }
             self.recoveryTask = nil
             // Disable after a single retry; user may opt in again. No commands replayed.
@@ -1020,7 +1025,8 @@ final class OBDService: ObservableObject {
 
     private func initialize() async throws {
         _ = try await command("ATZ", timeout: 8)
-        for c in ["ATE0", "ATL0", "ATS0", "ATH0", "ATSP0"] {
+        let selected = connectionProtocolSelection
+        for c in ["ATE0", "ATL0", "ATS0", "ATH0"] + selected.configurationCommands {
             let response = try await command(c)
             guard (try? ELMConfigurationPlan.validateAcknowledgement(response, command: c)) != nil else {
                 throw OBDError.message("Адаптер не подтвердил команду \(c). Проверьте совместимость ELM327.")
@@ -1035,8 +1041,8 @@ final class OBDService: ObservableObject {
 
         let dpn = try await command("ATDPN")
         let observed = try ELMProtocolObservation(reply: dpn)
-        guard observed.selectedProtocol != .automatic else {
-            throw OBDError.message("Адаптер не подтвердил выбранный OBD-протокол.")
+        guard selected.accepts(observed) else {
+            throw OBDError.message("Адаптер не подтвердил выбранный стандартный протокол. Проверьте настройку или выберите автоматический режим.")
         }
         isCAN = observed.selectedProtocol.isStandardOBDCAN
         if LegacyOBDExchange.supports(observed.selectedProtocol) {

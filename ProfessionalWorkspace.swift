@@ -575,6 +575,14 @@ struct ProfessionalWorkspaceView: View {
             Label(obd.isConnected ? "Адаптер подключён" : "Нет соединения с адаптером",
                   systemImage: obd.isConnected ? "checkmark.circle.fill" : "antenna.radiowaves.left.and.right")
                 .foregroundStyle(obd.isConnected ? Theme.ok : Theme.text2)
+            Picker("Протокол при следующем подключении", selection: $obd.preferredStandardProtocol) {
+                ForEach(StandardProtocolSelection.allCases) { choice in
+                    Text(choice.title).tag(choice)
+                }
+            }
+            .disabled(obd.isConnected || obd.isConnecting || obd.isWorking)
+            Text("Ручной выбор только для известного стандартного протокола автомобиля. Не переключает физические контакты OBD.")
+                .font(.caption).foregroundStyle(Theme.text2)
             if let code = obd.observedStandardProtocolCode {
                 Text("Наблюдаемый протокол OBD-II: " + code)
                     .font(.caption)
