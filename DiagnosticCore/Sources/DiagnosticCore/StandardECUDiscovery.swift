@@ -1,6 +1,6 @@
 import Foundation
 
-public struct StandardOBDResponder: Equatable, Identifiable {
+public struct StandardOBDResponder: Equatable, Identifiable, Codable {
     public let identifier: UInt32
     public let identifierBits: Int
     public let supportedPIDs: [UInt8]
@@ -10,7 +10,7 @@ public struct StandardOBDResponder: Equatable, Identifiable {
     }
 }
 
-public struct StandardECUDiscoveryReport: Equatable {
+public struct StandardECUDiscoveryReport: Equatable, Codable {
     public let protocolCode: String
     public let responders: [StandardOBDResponder]
     /// Headerless response lines are not a count of distinct ECUs.

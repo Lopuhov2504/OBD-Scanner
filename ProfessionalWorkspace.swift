@@ -37,6 +37,7 @@ struct ProfessionalWorkspaceView: View {
     @AppStorage("pro.vehicle.powertrainReference") private var powertrainReference = ""
     @State private var brandSearch = ""
     @State private var adapterInspection = ""
+    @AppStorage("pro.ecu.history.v1") private var discoveryHistoryData = Data()
     @State private var discoveryRunning = false
     @State private var discoveryError = ""
     @State private var adapterInspectionRunning = false
@@ -628,6 +629,17 @@ struct ProfessionalWorkspaceView: View {
                     .tint(Theme.accent)
             }
             if let report = obd.ecuDiscoveryReport, obd.isConnected {
+                Button {
+                    do {
+                        var history = try ECUDiscoveryHistory(data: discoveryHistoryData)
+                        try history.append(report: report, scope: diagnosticScope, capturedAt: Date())
+                        discoveryHistoryData = try history.encoded()
+                        discoveryError = ""
+                    } catch { discoveryError = "Не удалось сохранить результат: \(error.localizedDescription)" }
+                } label: {
+                    Label("Сохранить результат опроса", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(.bordered)
                 ShareLink(item: ECUDiscoveryReporting.text(report: report, scope: diagnosticScope,
                     catalog: .production)) {
                     Label("Поделиться отчётом ECU", systemImage: "square.and.arrow.up")
@@ -656,6 +668,27 @@ struct ProfessionalWorkspaceView: View {
                         }.proField()
                     }
                 }
+            }
+            if !discoveryHistoryData.isEmpty {
+                if let history = try? ECUDiscoveryHistory(data: discoveryHistoryData) {
+                    DisclosureGroup("История опросов: \(history.entries.count)") {
+                        ForEach(history.entries.reversed()) { entry in
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(entry.capturedAt.formatted(date: .abbreviated, time: .shortened))
+                                    .font(.subheadline.bold())
+                                Text(entry.scope.map { "\($0.brand) \($0.model) · \($0.modelYear)" } ?? "Профиль не выбран")
+                                Text("Протокол: \(entry.report.protocolCode) · исторический результат")
+                                ShareLink(item: ECUDiscoveryReporting.text(report: entry.report, scope: entry.scope, catalog: .production))
+                            }.font(.caption).proField()
+                        }
+                    }
+                } else {
+                    Text("История недоступна: формат данных не поддерживается.")
+                        .font(.caption).foregroundStyle(Theme.warn)
+                }
+                Button("Удалить сохранённую историю", role: .destructive) {
+                    discoveryHistoryData = Data()
+                }.font(.caption)
             }
             if !discoveryError.isEmpty {
                 Text(discoveryError).font(.caption).foregroundStyle(Theme.warn)
