@@ -624,6 +624,13 @@ struct ProfessionalWorkspaceView: View {
             .buttonStyle(.borderedProminent).tint(Theme.accent)
             .disabled(!obd.isConnected || obd.isWorking || discoveryRunning)
             if let report = obd.ecuDiscoveryReport, obd.isConnected {
+                ShareLink(item: ECUDiscoveryReporting.text(report: report, scope: diagnosticScope,
+                    catalog: .production)) {
+                    Label("Поделиться отчётом ECU", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
+                Text("Заводские номера и версии ПО: нет проверенных маршрутов идентификации.")
+                    .font(.caption).foregroundStyle(Theme.warn)
                 Text("Протокол ELM: \(report.protocolCode)")
                     .font(.caption).foregroundStyle(Theme.text2)
                 if let count = report.headerlessReplyCount {

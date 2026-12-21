@@ -16,3 +16,10 @@ Reference: Elm Electronics ELM327DSI, Setting the Headers, pp. 39–40 (https://
 4.8: complete discovery report and regression/device acceptance.
 
 The advanced production route registry remains empty. No claim of full ECU scan, manufacturer K-line support, active tests, coding, or physical validation. Previous stage 2/3 open hardware/data work remains open. Hero image source binary has not been replaced by this commit; the rendering changes from 3efb6838 are retained.
+
+## 4.5–4.8 implementation increment
+
+- 4.5: scope/protocol-specific identification specification catalog, route validation, duplicate checks. Production catalog deliberately empty; provenance strings are not independent verification.
+- 4.6: injected read-only identification reader for documented ASCII part/software/hardware identifiers, session and protocol checks, negative/timeout distinction. Synthetic fixture only; no production ECU bus integration or arbitrary DID entry.
+- 4.7: correlate observed response address to exact selected profile and protocol references, as candidates only. No inferred identity and no automatic route creation.
+- 4.8: shareable local standard discovery report, no VIN or serial, regression tests and existing CI/IPA workflow. Physical validation and complete factory coverage remain open. No hero binary replacement or simulator changes.
