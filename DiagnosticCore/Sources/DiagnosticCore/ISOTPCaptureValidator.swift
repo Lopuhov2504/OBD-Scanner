@@ -5,7 +5,7 @@ import Foundation
 /// No physical transmission, pin selection or scheduling is implemented.
 public struct ISOTPCaptureValidator {
     public enum Failure: Error, Equatable {
-        case wrongAddress, invalidFrame, invalidState, incomplete, alreadyComplete
+        case wrongAddress, invalidFrame, invalidState, incomplete, alreadyComplete, nonMonotonic
     }
     private enum Phase { case initial, receiving, complete, failed }
     private var phase = Phase.initial
@@ -14,11 +14,17 @@ public struct ISOTPCaptureValidator {
     private var timing: DiagnosticCaptureTiming
     private var totalLength = 0
     private var receivedLength = 0
+    private var lastTimestamp: UInt64?
     private let addressing: CANAddressingPlan
 
     public init(addressing: CANAddressingPlan, timing: DiagnosticCaptureTiming) {
         self.addressing = addressing
         self.timing = timing
+    }
+
+    /// End of a bounded capture. Missing frames cannot be counted as success.
+    public mutating func finish() throws {
+        guard phase == .complete else { phase = .failed; throw Failure.incomplete }
     }
 
     /// Input must use a monotonic capture clock in microseconds. The response
@@ -27,11 +33,13 @@ public struct ISOTPCaptureValidator {
         do {
             guard phase != .failed else { throw Failure.invalidState }
             guard phase != .complete else { throw Failure.alreadyComplete }
+            if let lastTimestamp, timestamp < lastTimestamp { throw Failure.nonMonotonic }
+            lastTimestamp = timestamp
             guard let first = data.first, data.count <= 8 else { throw Failure.invalidFrame }
             let response = UInt32(addressing.responseHeader, radix: 16)
             let request = UInt32(addressing.requestHeader, radix: 16)
             if identifier == request, first >> 4 == 3 {
-                guard phase == .receiving else { throw Failure.invalidState }
+                guard phase == .receiving, window.requiresControl else { throw Failure.invalidState }
                 try timing.validate(at: timestamp)
                 try window.observeControl(ISO15765FlowControlObservation(frame: data), at: timestamp)
                 return nil

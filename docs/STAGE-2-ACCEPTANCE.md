@@ -53,3 +53,6 @@ Integrated read-only adapter capability inspection in the iOS app: ATI/ATDPN/ATD
 
 ## 2.45–2.48
 Added user-initiated standard connection stability check in the app: ten read-only PID 00 requests, one-second intervals, before/after protocol verification, monotonic prompt latency, no retries after failure, progress and report. Works through the same BLE/Wi-Fi channel; OBDLink identity is not proof of device support. Synthetic tests validate count, latency and early termination. Hardware acceptance remains pending; capture actual adapter model/firmware, iOS version, vehicle variant, observed protocol, results of short and extended idle/load tests, recovery, and CAN/K-line analyzer evidence before enabling advanced capabilities. CI push produces unsigned IPA, not physical acceptance.
+
+## 2.37–2.40 follow-up
+Offline capture validation now rejects premature repeated flow-control frames, backwards timestamps across both directions and incomplete end-of-capture. Tests cover each failure. No physical transmission or additional bus support is claimed.

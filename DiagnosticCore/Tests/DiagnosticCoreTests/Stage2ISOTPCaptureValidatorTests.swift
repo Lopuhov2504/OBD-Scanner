@@ -24,6 +24,23 @@ final class Stage2ISOTPCaptureValidatorTests: XCTestCase {
         var short = try validator()
         XCTAssertThrowsError(try short.observe(identifier: 0x708, data: [0x10,0x0A,1], at: 100))
     }
+    func testRejectsPrematureFlowControlAndReversedCaptureClock() throws {
+        var v = try validator()
+        _ = try v.observe(identifier: 0x708, data: [0x10,0x0F,1,2,3,4,5,6], at: 100)
+        _ = try v.observe(identifier: 0x700, data: [0x30,2,0], at: 200)
+        XCTAssertThrowsError(try v.observe(identifier: 0x700, data: [0x30,2,0], at: 201))
+        var reversed = try validator()
+        _ = try reversed.observe(identifier: 0x708, data: [0x10,0x0A,1,2,3,4,5,6], at: 100)
+        _ = try reversed.observe(identifier: 0x700, data: [0x30,0,0], at: 200)
+        XCTAssertThrowsError(try reversed.observe(identifier: 0x708, data: [0x21,7,8,9,10], at: 199))
+        var incomplete = try validator()
+        _ = try incomplete.observe(identifier: 0x708, data: [0x10,0x0A,1,2,3,4,5,6], at: 100)
+        XCTAssertThrowsError(try incomplete.finish())
+        var complete = try validator()
+        _ = try complete.observe(identifier: 0x708, data: [0x01,0x41], at: 100)
+        try complete.finish()
+    }
+
     func testNetworkObservationCannotCrossSessionOrNetwork() throws {
         let id = UUID()
         let session = StandardOBDSessionEvidence(sessionID: id, observation: try ELMProtocolObservation(reply: "8"))

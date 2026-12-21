@@ -40,6 +40,10 @@ public struct ISO15765FlowWindow {
     private var terminal = false
     public init() {}
 
+    public var requiresControl: Bool {
+        !terminal && (!permission || (blockSize != 0 && sent >= blockSize))
+    }
+
     public mutating func observeControl(_ control: ISO15765FlowControlObservation, at timestamp: UInt64) throws {
         guard !terminal else { throw Failure.noPermission }
         try advance(timestamp)
