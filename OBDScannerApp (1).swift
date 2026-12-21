@@ -593,12 +593,14 @@ final class OBDService: ObservableObject {
     @Published var liveSamples: [LiveSample] = []
     @Published var freezeFrame: [FreezeFrameItem] = []
     @Published var supportedOBDPIDs: [OBDPIDCapability] = []
-    @Published private(set) var ecuDiscoveryReport: StandardECUDiscoveryReport?
+    @Published private(set) var professionalScan: ProfessionalScan?
+    private var inspectedSession: UUID?
+    private var stabilityEvidence: AdapterStabilityCheck.Report?
     @Published private(set) var ecuDiscoveryProgress: StandardECUDiscoveryProgress?
 
     @Published private(set) var linkKind: LinkKind?
     private var transport: OBDTransport?
-    private var sessionID = UUID()
+    @Published private(set) var sessionID = UUID()
     private var sessionTask: Task<Void, Never>?
     @Published var automaticReconnect = false
     @Published var preferredStandardProtocol: StandardProtocolSelection = .automatic
@@ -766,7 +768,9 @@ final class OBDService: ObservableObject {
         linkKind = nil
         isCAN = false
         standardOBDEvidence = nil
-        ecuDiscoveryReport = nil
+        inspectedSession = nil
+        stabilityEvidence = nil
+        professionalScan = nil
         ecuDiscoveryProgress = nil
         protocolName = ""
         connectedAdapterName = ""
@@ -866,6 +870,7 @@ final class OBDService: ObservableObject {
     /// Read-only adapter inspection through the existing serialized BLE/Wi-Fi channel.
     /// This does not claim support for advanced ECU commands or alter ELM settings.
     func inspectProfessionalAdapter() async throws -> String {
+        inspectedSession = nil
         guard isConnected, !isWorking else { throw OBDError.notConnected }
         stopLive()
         isWorking = true
@@ -886,12 +891,15 @@ final class OBDService: ObservableObject {
                 invalidate: { if self.sessionID == id { self.disconnect() } }) { command in
                     try await self.command(command, timeout: 5)
                 }
+            guard self.sessionID == id, self.isConnected else { throw OBDError.notConnected }
+            self.inspectedSession = id
             return result.summary + (vendor.map { "\n" + $0.summary } ?? "")
         }
     }
 
     /// Bounded user-initiated standard stability check, no automatic replay.
     func checkAdapterStability(count: Int = 10, progress: (Int, Int) -> Void) async throws -> String {
+        stabilityEvidence = nil
         guard isConnected, !isWorking else { throw OBDError.notConnected }
         stopLive()
         isWorking = true
@@ -910,16 +918,19 @@ final class OBDService: ObservableObject {
                     try await self.command(command, timeout: 8)
                 }
         }
+        guard report.sessionID == sessionID, isConnected else { throw OBDError.notConnected }
+        stabilityEvidence = report
         return report.summary
     }
 
     /// User-initiated standard ECU responder inventory, not factory ECU discovery.
-    func discoverStandardECUs() async throws {
+    func discoverStandardECUs(scope: VehicleDiagnosticScope?) async throws {
+        let started = sessionID
         guard isConnected, !isWorking else { throw OBDError.notConnected }
         stopLive()
         isWorking = true
         defer { isWorking = false; ecuDiscoveryProgress = nil }
-        ecuDiscoveryReport = nil
+        professionalScan = nil
         let report = try await exclusive {
             let id = sessionID
             guard let evidence = standardOBDEvidence, evidence.sessionID == id else {
@@ -931,7 +942,9 @@ final class OBDService: ObservableObject {
                 invalidate: { if self.sessionID == id { self.disconnect() } },
                 progress: { if self.sessionID == id { self.ecuDiscoveryProgress = $0 } })
         }
-        ecuDiscoveryReport = report
+        professionalScan = try ProfessionalScan(report: report, scope: scope, capturedAt: Date(),
+            started: started, current: isConnected ? sessionID : nil, protocolCode: observedStandardProtocolCode,
+            inspected: inspectedSession, stability: stabilityEvidence)
     }
 
     // MARK: Professional read-only transport

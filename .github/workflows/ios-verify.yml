@@ -63,7 +63,7 @@ jobs:
           name: build-device-log
           path: device-build.log
   capture-simulator:
-    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.run_simulator) }}
+    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[simulator]')) || (github.event_name == 'workflow_dispatch' && inputs.run_simulator) }}
     needs: build-device
     runs-on: macos-15
     timeout-minutes: 30

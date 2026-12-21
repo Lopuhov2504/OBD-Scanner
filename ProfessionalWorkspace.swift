@@ -100,6 +100,12 @@ struct ProfessionalWorkspaceView: View {
                     powertrainCard
                     ecusCard
                     connectionCard
+                        .onChange(of: obd.sessionID) { _ in
+                            stabilityTask?.cancel()
+                            stabilityResult = ""
+                            adapterInspection = ""
+                            discoveryError = ""
+                        }
                     discoveryCard
                     catalogCoverageCard
                     limitationCard
@@ -674,10 +680,11 @@ struct ProfessionalWorkspaceView: View {
             Text("Стандартный OBD-II · чтение поддерживаемых PID. Выполняйте на стоящем автомобиле.")
                 .font(.caption).foregroundStyle(Theme.text2)
             Button {
+                let capturedScope = diagnosticScope
                 discoveryRunning = true
                 discoveryError = ""
                 Task {
-                    do { try await obd.discoverStandardECUs() }
+                    do { try await obd.discoverStandardECUs(scope: capturedScope) }
                     catch { discoveryError = error.localizedDescription }
                     discoveryRunning = false
                 }
@@ -690,11 +697,17 @@ struct ProfessionalWorkspaceView: View {
                 ProgressView(obd.ecuDiscoveryProgress?.title ?? "Подготовка опроса")
                     .tint(Theme.accent)
             }
-            if let report = obd.ecuDiscoveryReport, obd.isConnected {
+            if let scan = obd.professionalScan, obd.isConnected {
+                let report = scan.report
+                Text(scan.summary).font(.caption).foregroundStyle(Theme.text2)
+                if scan.scope != diagnosticScope {
+                    Text("Профиль изменён. Отчёт и история сохранят исходный профиль. Для нового автомобиля повторите опрос.")
+                        .font(.caption).foregroundStyle(Theme.warn)
+                }
                 Button {
                     do {
                         var history = try ECUDiscoveryHistory(data: discoveryHistoryData)
-                        try history.append(report: report, scope: diagnosticScope, capturedAt: Date())
+                        try scan.save(in: &history)
                         discoveryHistoryData = try history.encoded()
                         discoveryError = ""
                     } catch { discoveryError = "Не удалось сохранить результат: \(error.localizedDescription)" }
@@ -702,7 +715,7 @@ struct ProfessionalWorkspaceView: View {
                     Label("Сохранить результат опроса", systemImage: "square.and.arrow.down")
                 }
                 .buttonStyle(.bordered)
-                ShareLink(item: ECUDiscoveryReporting.text(report: report, scope: diagnosticScope,
+                ShareLink(item: scan.summary + "\n\n" + ECUDiscoveryReporting.text(report: report, scope: scan.scope,
                     catalog: .production)) {
                     Label("Поделиться отчётом ECU", systemImage: "square.and.arrow.up")
                 }
