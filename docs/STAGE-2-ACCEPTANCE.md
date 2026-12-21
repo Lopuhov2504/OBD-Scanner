@@ -32,3 +32,6 @@ All 13 standard live PIDs in the app now use fixed-width Mode 01 validation on I
 | Disconnect/reconnect | interrupted read, stale response rejected, fresh handshake | pending |
 
 Do not test advanced requests on an unverified route. Keep vehicle stationary, use supported interfaces, redact VIN and other identifying details before sharing logs. Software CI is separate from physical acceptance. No simulator or signing changes.
+
+## 2.25–2.28 software increment
+Session-scoped standard adapter assessment for reported ELM327/Vgate/OBDLink families; no inferred advanced capabilities. Offline ISO-TP flow-window validation with block size, wait limit and monotonic STmin checks; does not transmit flow-control frames or prove adapter timing. Three WAIT frames allowed as a conservative local capture policy, not a universal vehicle requirement. Hardware acceptance remains pending.
