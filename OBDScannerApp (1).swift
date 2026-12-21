@@ -823,7 +823,12 @@ final class OBDService: ObservableObject {
                     .replacingOccurrences(of: "\n", with: " ")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            return "Адаптер: \(singleLine(identity))\nПротокол: \(singleLine(protocolDescription))\nКод протокола: \(singleLine(protocolCode))\nРасширенная диагностика: не подтверждена"
+            let observation = try AdapterIdentityObservation(identityReply: identity, protocolReply: protocolCode)
+            let selected = observation.protocolObservation
+            let family = observation.family == .unknown ? "Не определено" : observation.family.rawValue
+            let width = selected.selectedProtocol.identifierBits.map { "\($0)-bit" } ?? "не подтверждено"
+            let selection = selected.automaticallySelected ? "автоматический" : "не отмечен как автоматический"
+            return "Адаптер: \(observation.identity)\nСемейство по ответу: \(family)\nПротокол: \(singleLine(protocolDescription))\nКод протокола: \(selected.selectedProtocol.rawValue)\nВыбор: \(selection)\nCAN-адресация: \(width)\nРасширенная диагностика: не подтверждена"
         }
     }
 
