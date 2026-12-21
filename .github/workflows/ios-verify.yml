@@ -6,7 +6,22 @@ on:
 permissions:
   contents: read
 jobs:
+  source-safety-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify source package and avoid bundled competitor database
+        run: |
+          set -euo pipefail
+          test -f "DiagnosticCore/Package.swift"
+          test -f "ProfessionalWorkspace.swift"
+          test -f "DiagnosticCore/Sources/DiagnosticCore/ReadOnlyELMResponseBridge.swift"
+          if find . -type f \( -iname '*.apk' -o -iname '*alfaobd*.db' -o -iname '*alfaobd*.sqlite' \) -not -path './.git/*' | grep -q .; then
+            echo "Unexpected third-party binary database in application source."
+            exit 1
+          fi
   diagnostic-core-tests:
+    needs: source-safety-check
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -93,3 +108,38 @@ jobs:
         with:
           name: capture-simulator-log
           path: simulator-build.log
+
+  verify-ipa-artifact:
+    needs: capture-simulator
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: OBD-Scanner-unsigned
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: OBD-Scanner-iPhone-screenshots
+          path: screenshots
+      - name: Validate IPA structure and simulator evidence
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          ipa = Path("release/OBD-Scanner-unsigned.ipa")
+          assert ipa.is_file() and ipa.stat().st_size > 100_000, "Missing or empty IPA"
+          with ZipFile(ipa) as z:
+              assert z.testzip() is None, "Damaged IPA"
+              assert any(n.startswith("Payload/") and n.endswith(".app/Info.plist") for n in z.namelist()), "Missing app Info.plist"
+          for name in ("01-auto", "04-diagnostics", "07-service", "08-professional"):
+              shot = Path("screenshots") / (name + ".png")
+              assert shot.is_file() and shot.stat().st_size > 1000, f"Missing screenshot {name}"
+          print("Unsigned IPA and simulator screenshots verified")
+          PY
+      - name: Publish validation summary
+        run: |
+          echo '### OBD Scanner iOS build' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Core tests, unsigned IPA archive, simulator build and screenshot checks passed.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'The IPA is unsigned and requires Apple signing for iPhone installation.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Advanced ECU features remain subject to independent protocol verification and real-vehicle testing.' >> "$GITHUB_STEP_SUMMARY"
