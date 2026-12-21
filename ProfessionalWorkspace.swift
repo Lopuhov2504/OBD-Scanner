@@ -5,10 +5,7 @@ import DiagnosticCore
 // Brand names come from the nine manufacturer columns observed in the supplied reference APK.
 // No proprietary model mappings, ECU commands, or calibration data are embedded here.
 private enum ProCatalog {
-    static let brands = [
-        "Alfa Romeo", "Fiat / Fiat Professional", "Lancia", "Abarth",
-        "Dodge / RAM", "Chrysler", "Jeep", "Peugeot", "Citroën"
-    ]
+    static let brands = ReferenceVehicleIndex.brands
 
     // Generic ECU families for navigation only. Discovery is not inferred from selection.
     static let families: [(String, String, String)] = [
@@ -34,6 +31,8 @@ struct ProfessionalWorkspaceView: View {
     @State private var adapterInspection = ""
     @State private var adapterInspectionRunning = false
     @State private var showBrandSelector = false
+    @State private var showModelSelector = false
+    @State private var modelSearch = ""
 
     private var filteredBrands: [String] {
         let q = brandSearch.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -67,7 +66,12 @@ struct ProfessionalWorkspaceView: View {
                     List {
                         ForEach(filteredBrands, id: \.self) { item in
                             Button {
-                                brand = item
+                                if brand != item {
+                                    brand = item
+                                    model = ""
+                                    generation = ""
+                                    year = ""
+                                }
                                 showBrandSelector = false
                                 brandSearch = ""
                             } label: {
@@ -84,6 +88,36 @@ struct ProfessionalWorkspaceView: View {
                     .toolbar {
                         ToolbarItem(placement: .navigationBarTrailing) {
                             Button("Закрыть") { showBrandSelector = false }
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: $showModelSelector) {
+                NavigationStack {
+                    List {
+                        ForEach(ReferenceVehicleIndex.models(for: brand, matching: modelSearch)) { entry in
+                            Button {
+                                if model != entry.model {
+                                    model = entry.model
+                                    generation = ""
+                                    year = ""
+                                }
+                                showModelSelector = false
+                                modelSearch = ""
+                            } label: {
+                                HStack {
+                                    Text(entry.model)
+                                    Spacer()
+                                    if model == entry.model { Image(systemName: "checkmark.circle.fill") }
+                                }
+                            }
+                        }
+                    }
+                    .searchable(text: $modelSearch, prompt: "Поиск модели")
+                    .navigationTitle(brand)
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarTrailing) {
+                            Button("Закрыть") { showModelSelector = false }
                         }
                     }
                 }
@@ -127,9 +161,28 @@ struct ProfessionalWorkspaceView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(Theme.accent)
-            TextField("Модель (введите вручную)", text: $model)
+            Button {
+                modelSearch = ""
+                showModelSelector = true
+            } label: {
+                HStack {
+                    Image(systemName: "car")
+                    Text(model.isEmpty ? "Выбрать модель" : model)
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.bordered)
+            .tint(Theme.accent)
+            .disabled(brand.isEmpty)
+            TextField("Другая модель (вручную)", text: $model)
                 .textInputAutocapitalization(.words)
                 .proField()
+                .onChange(of: model) { _ in
+                    generation = ""
+                    year = ""
+                }
             HStack {
                 TextField("Поколение / кузов", text: $generation)
                     .proField()
@@ -138,7 +191,7 @@ struct ProfessionalWorkspaceView: View {
                     .proField()
                     .frame(maxWidth: 100)
             }
-            Text("Марки подтверждены как разделы справочника. Полный список моделей и совместимость ещё не верифицированы.")
+            Text("Начальный справочник моделей. Год и поколение указываются вручную; наличие модели в списке не подтверждает совместимость с ECU.")
                 .font(.caption)
                 .foregroundStyle(Theme.text2)
         }
@@ -211,7 +264,7 @@ struct ProfessionalWorkspaceView: View {
                     .foregroundStyle(Theme.text2)
                     .textSelection(.enabled)
             }
-            Text("Подключение BLE / Wi-Fi и стандартная OBD-II диагностика доступны на вкладке «Авто» после возврата.")
+            Text("Подключение BLE / Wi-Fi и стандартная OBD-II диагностика доступны на вкладке «Гараж» после возврата.")
                 .font(.caption)
                 .foregroundStyle(Theme.text2)
         }
