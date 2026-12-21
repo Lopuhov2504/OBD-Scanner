@@ -827,6 +827,38 @@ final class OBDService: ObservableObject {
         }
     }
 
+    // MARK: Professional read-only transport
+    // Stage 2 must establish capabilities and configure addressing on the
+    // current connection before this path can transmit. No synthetic routes
+    // or adapter capabilities are used in production.
+    private let professionalRoutes = VerifiedECURouteCatalog.empty
+    private var professionalAdapterCapabilities: AdapterCapabilities? { nil }
+
+    func readProfessionalDID(routeID: String, did: UInt16) async throws -> RequestResult {
+        try await exclusive {
+            guard let route = professionalRoutes.routes.first(where: { $0.id == routeID }) else {
+                throw ReadOnlyELMExchangeError.routeNotRegistered
+            }
+            // Fail closed until live header configuration and adapter verification
+            // are implemented. The current standard OBD session is not verified.
+            let capabilities = professionalAdapterCapabilities
+            try AdvancedDiagnosticGate.validate(adapter: capabilities, route: route)
+            let request = DiagnosticRequest(responseAddress: route.responseCANID,
+                service: 0x22, payload: [UInt8(did >> 8), UInt8(did & 0xFF)])
+            return try await ReadOnlyELMExchange.execute(
+                request: request, route: route, catalog: professionalRoutes,
+                adapter: capabilities, now: { ProcessInfo.processInfo.systemUptime }) { commandText in
+                    // command() returns only after handleIncoming observed a valid
+                    // prompt, with no trailing non-whitespace in the received buffer.
+                    let body = try await self.command(commandText, timeout: request.timeoutSeconds)
+                    guard let reply = ELMTransportReply(buffer: body + ">") else {
+                        throw ReadOnlyELMExchangeError.incompleteResponse
+                    }
+                    return reply
+                }
+        }
+    }
+
     // MARK: Разбор ответов
 
     private func cleanLines(_ raw: String) -> [String] {
