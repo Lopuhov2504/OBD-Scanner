@@ -56,3 +56,6 @@ Added user-initiated standard connection stability check in the app: ten read-on
 
 ## 2.37–2.40 follow-up
 Offline capture validation now rejects premature repeated flow-control frames, backwards timestamps across both directions and incomplete end-of-capture. Tests cover each failure. No physical transmission or additional bus support is claimed.
+
+## Closing work within 2.37–2.40 (no new numbered stages)
+Receiver-side ISO-TP controller generates a bounded CTS flow-control action after FF and at each block boundary, requires external raw CAN transmission confirmation, checks address, timing, sequence, and completion with existing capture validator. Tests use synthetic frames only. Reference: https://docs.kernel.org/networking/iso15765-2.html. No direct ELM prompt transport integration or physical timing verification. Real raw CAN interface and analyzer evidence remain required. Stage 3 and later development frozen until Stage 2 acceptance.
