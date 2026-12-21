@@ -83,7 +83,7 @@ public enum STNProtocolInspection {
         let baud = try await checked("STPBRR")
         guard let result = try parse(preset: code, bitrate: baud) else { return nil }
         guard result.preset.standardProtocol == initial.observation.selectedProtocol,
-              result.reportedBitrate == result.preset.bitrate else {
+              abs(result.reportedBitrate - result.preset.bitrate) <= result.preset.bitrate / 100 else {
             if sessionIsCurrent() { invalidate() }
             throw Failure.inconsistentPreset
         }
