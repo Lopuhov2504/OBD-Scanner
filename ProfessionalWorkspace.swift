@@ -645,6 +645,8 @@ struct ProfessionalWorkspaceView: View {
                                 .font(.headline)
                             Text("PID 01–20: " + row.supportedPIDs.map { String(format: "%02X", Int($0)) }.joined(separator: " "))
                                 .font(.system(size: 12, design: .monospaced))
+                            Text(ECUProtocolEvidence.summary(protocolCode: report.protocolCode, responder: row))
+                                .font(.caption).foregroundStyle(Theme.text2)
                             Text("Назначение и заводской протокол блока не определены.")
                                 .font(.caption).foregroundStyle(Theme.text2)
                         }.proField()
