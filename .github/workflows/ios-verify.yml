@@ -34,10 +34,17 @@ jobs:
         run: swift test --package-path DiagnosticCore --jobs 2
   build-device:
     needs: diagnostic-core-tests
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Validate release toolchain
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iPhoneOS SDK $sdk"
+          test "$(echo "$sdk" | cut -d. -f1)" -ge 26
       - name: Test DiagnosticCore on macOS
         run: swift test --package-path DiagnosticCore
       - name: Generate project
@@ -66,8 +73,8 @@ jobs:
           path: device-build.log
   capture-simulator:
     if: ${{ github.ref == 'refs/heads/main' || contains(github.event.head_commit.message, '[simulator]') || (github.event_name == 'workflow_dispatch' && inputs.run_simulator) }}
-    needs: build-device
-    runs-on: macos-15
+    needs: diagnostic-core-tests
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -137,7 +144,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import os, plistlib
+          import os, plistlib, hashlib, re
           from pathlib import Path
           from zipfile import ZipFile
           ipa = Path("release/OBD-Scanner-unsigned.ipa")
@@ -147,6 +154,13 @@ jobs:
               root = "Payload/OBD Scanner.app/"
               info = plistlib.loads(z.read(root+"Info.plist"))
               assert info["CFBundleIdentifier"] == "com.lopuhov.obdscanner"
+              sdk = re.fullmatch(r"iphoneos(\d+)(?:\.\d+)*", info["DTSDKName"])
+              assert sdk and int(sdk[1]) >= 26, "Expected iOS SDK 26+"
+              assert int(info["DTXcode"]) >= 2600
+              assert info["MinimumOSVersion"] == "16.0"
+              assert info["CFBundleSupportedPlatforms"] == ["iPhoneOS"]
+              print("Device SDK:", info["DTSDKName"], "minimum iOS:", info["MinimumOSVersion"])
+              print("IPA SHA256:", hashlib.sha256(ipa.read_bytes()).hexdigest())
               assert all(info.get(k) for k in ("CFBundleVersion","CFBundleShortVersionString","NSBluetoothAlwaysUsageDescription","NSLocalNetworkUsageDescription"))
               assert len(z.read(root+info["CFBundleExecutable"])) > 100000
               manifest = plistlib.loads(z.read(root+"PrivacyInfo.xcprivacy"))
@@ -154,9 +168,14 @@ jobs:
               assert any(item["NSPrivacyAccessedAPIType"] == "NSPrivacyAccessedAPICategoryUserDefaults" for item in manifest["NSPrivacyAccessedAPITypes"])
               print("Device archive:",info["CFBundleShortVersionString"],info["CFBundleVersion"])
           if os.environ["SIMULATOR_RESULT"] == "success":
+              digests = set()
               for name in ("01-auto", "02-bluetooth", "03-wifi", "04-diagnostics", "05-live-data", "06-auto-bottom", "07-service", "08-professional"):
                   shot = Path("screenshots") / (name + ".png")
                   assert shot.is_file() and shot.stat().st_size > 1000, f"Missing screenshot {name}"
+                  data = shot.read_bytes()
+                  assert data.startswith(b"\x89PNG\r\n\x1a\n"), f"Invalid PNG {name}"
+                  digests.add(hashlib.sha256(data).digest())
+              assert len(digests) >= 6, "Unexpected repeated simulator screens"
               print("Unsigned IPA and simulator screenshots verified")
           else:
               print("Unsigned IPA verified; simulator intentionally skipped")
