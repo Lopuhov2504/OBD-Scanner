@@ -42,7 +42,14 @@ final class ResponderIdentityTests: XCTestCase {
 
     func testECUName29Bit() async throws {
         let raw = ["18 DA F1 10 10 17 49 0A 01 45 43 55", "18DAF110 21 31 00 00 00 00 00 00",
-                   "18DAF110 22 00 00 00 00 00 00 00", "18DAF110 23 00 00 AA AA AA AA AA"]
+                   "18DAF110 22 00 00 00 00 00 00 00", "18DAF110 23 00 00 00 AA AA AA AA"]
+        // 0x17 payload bytes: 6 + 7 + 7 + 3. Only the last four AA bytes are padding.
+        var corrupted = raw
+        corrupted[3] = "18DAF110 23 00 00 AA AA AA AA AA"
+        let partial = try await scan(["090A":corrupted.joined(separator: "\r"), "03":"18DAF110 02 43 00"], code:"9")
+        XCTAssertEqual(partial.rejected,["090A"])
+        XCTAssertNil(partial.rows.first?.identification[10])
+        XCTAssertEqual(partial.rows.first?.codes[3],[])
         let s = try await scan(["090A": raw.joined(separator: "\r")], code:"9")
         let row = try XCTUnwrap(s.rows.first)
         XCTAssertEqual(row.id,"18DAF110")
