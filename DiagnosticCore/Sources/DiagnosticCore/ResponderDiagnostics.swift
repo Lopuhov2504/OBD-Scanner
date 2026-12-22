@@ -7,6 +7,8 @@ public struct ResponderDiagnostics {
         public let id: String
         public let status: UInt8?
         public let codes: [UInt8: [String]]
+        public let identification: [UInt8: [String]]
+        public let requestedIdentity: Bool
         public var warning: Bool {
             guard let status, let stored = codes[3] else { return true }
             return Int(status & 127) != stored.count
@@ -22,15 +24,71 @@ public struct ResponderDiagnostics {
                 output.append(label + " · " + (value ?? "нет ответа"))
             }
             if warning { output.append("Количество сохранённых кодов не подтверждено. Повторите опрос.") }
+            if requestedIdentity {
+                for (key, name) in ResponderDiagnostics.identifiers {
+                    let text = identification[key]?.joined(separator: ", ") ?? "нет ответа"
+                    output.append(name + " · " + text)
+                }
+            }
             return output
         }
     }
 
+    private static let identifiers: [(UInt8,String)] = [(4,"CAL ID"), (6,"CVN"), (10,"Имя ЭБУ")]
     public let session: UUID
     public let protocolCode: String
     public let date: Date
     public let rows: [Row]
     public let rejected: [String]
+    /// Compare only a matched address within the same connection. Never interpret
+    /// absent responses as empty code lists or a calibration update.
+    public func changes(since prior: Self) throws -> String {
+        guard session == prior.session, protocolCode == prior.protocolCode, date > prior.date else {
+            throw Failure.changed
+        }
+        let stamp = ISO8601DateFormatter()
+        var lines = ["Сравнение CAN · ELM " + protocolCode,
+                     stamp.string(from: prior.date) + " → " + stamp.string(from: date)]
+        let before = Dictionary(uniqueKeysWithValues: prior.rows.map { ($0.id, $0) })
+        let after = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        let modes: [(UInt8,String)] = [(3,"Сохранённые"),(7,"Ожидающие"),(10,"Постоянные")]
+        for id in Set(before.keys).union(after.keys).sorted() {
+            lines.append("\nCAN " + id)
+            guard let a = before[id], let b = after[id] else {
+                lines.append(before[id] == nil ? "Ответил только в повторном опросе" : "В повторном опросе нет подтверждённого ответа")
+                continue
+            }
+            if let first = a.status, let second = b.status {
+                let left = first & 128 != 0 ? "вкл." : "выкл."
+                let right = second & 128 != 0 ? "вкл." : "выкл."
+                lines.append("Check Engine · " + left + " → " + right)
+            }
+            for (mode, label) in modes {
+                guard let old = a.codes[mode], let new = b.codes[mode],
+                      mode != 3 || (!a.warning && !b.warning) else {
+                    lines.append(label + " · недостаточно данных")
+                    continue
+                }
+                let added = Set(new).subtracting(old).sorted()
+                let absent = Set(old).subtracting(new).sorted()
+                if added.isEmpty && absent.isEmpty { lines.append(label + " · без изменений") }
+                if !added.isEmpty { lines.append(label + " · появились " + added.joined(separator: ", ")) }
+                if !absent.isEmpty { lines.append(label + " · не повторились " + absent.joined(separator: ", ")) }
+            }
+            if a.requestedIdentity || b.requestedIdentity {
+                for (pid, label) in Self.identifiers {
+                    guard let left = a.identification[pid], let right = b.identification[pid] else {
+                        lines.append(label + " · недостаточно данных")
+                        continue
+                    }
+                    lines.append(label + (left == right ? " · совпадает" : " · значения отличаются"))
+                }
+            }
+        }
+        lines.append("\nОтсутствие кода не подтверждает ремонт. Совпадение адреса не доказывает идентичность ЭБУ.")
+        return lines.joined(separator: "\n")
+    }
+
     public var report: String {
         var lines = ["OBD Scanner · CAN · ELM " + protocolCode, ISO8601DateFormatter().string(from: date)]
         if !rejected.isEmpty { lines.append("Ответы отклонены · " + rejected.joined(separator: ", ")) }
@@ -91,7 +149,7 @@ public struct ResponderDiagnostics {
         return try groups.mapValues { try assemble($0) }
     }
 
-    public static func capture(initial: StandardOBDSessionEvidence,
+    public static func capture(initial: StandardOBDSessionEvidence, includeIdentity: Bool = false,
                                current: () -> Bool, invalidate: () -> Void,
                                send: (String) async throws -> String) async throws -> Self {
         let proto = initial.observation.selectedProtocol
@@ -114,7 +172,8 @@ public struct ResponderDiagnostics {
             for cmd in ["ATS1", "ATH1"] {
                 try ELMConfigurationPlan.validateAcknowledgement(await request(cmd), command: cmd)
             }
-            for cmd in ["0101", "03", "07", "0A"] {
+            let commands = ["0101", "03", "07", "0A"] + (includeIdentity ? ["0904","0906","090A"] : [])
+            for cmd in commands {
                 replies.append((cmd, try await request(cmd)))
             }
             for cmd in ["ATH0", "ATS0"] {
@@ -127,6 +186,7 @@ public struct ResponderDiagnostics {
         }
         var statuses = [String: UInt8]()
         var results = [String: [UInt8: [String]]]()
+        var identity = [String: [UInt8: [String]]]()
         var rejected = [String]()
         for (cmd, reply) in replies {
             do {
@@ -136,6 +196,11 @@ public struct ResponderDiagnostics {
                         guard bytes.count == 6, bytes.starts(with: [0x41, 1]) else { throw Failure.malformed }
                         return bytes[2]
                     }
+                } else if cmd.hasPrefix("09"), let pid = UInt8(cmd.suffix(2), radix: 16) {
+                    let values = try payloads.mapValues { bytes in
+                        try CalibrationRecord.decodeCAN(pid: pid, responses: [bytes])
+                    }
+                    for (id, value) in values { identity[id, default: [:]][pid] = value }
                 } else if let mode = UInt8(cmd, radix: 16) {
                     let parsed = try payloads.mapValues { bytes -> [String] in
                         guard bytes.count >= 2, bytes.count == 2 + 2 * Int(bytes[1]) else { throw Failure.malformed }
@@ -147,9 +212,10 @@ public struct ResponderDiagnostics {
                 }
             } catch { rejected.append(cmd) }
         }
-        let ids = Set(statuses.keys).union(results.keys).sorted()
+        let ids = Set(statuses.keys).union(results.keys).union(identity.keys).sorted()
         guard !ids.isEmpty else { throw Failure.missing }
-        let rows = ids.map { Row(id: $0, status: statuses[$0], codes: results[$0] ?? [:]) }
+        let rows = ids.map { Row(id: $0, status: statuses[$0], codes: results[$0] ?? [:],
+                                 identification: identity[$0] ?? [:], requestedIdentity: includeIdentity) }
         return Self(session: initial.sessionID, protocolCode: proto.rawValue, date: Date(), rows: rows, rejected: rejected)
     }
 }

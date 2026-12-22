@@ -49,7 +49,18 @@ public enum ReferenceGenerationIndex {
         .init(brand: "Dodge / RAM", model: "Charger", code: "LD", firstReferenceYear: 2014, lastReferenceYear: 2014, source: "https://static.nhtsa.gov/odi/tsbs/2015/MC-10148601-9999.pdf"),
         .init(brand: "Dodge / RAM", model: "RAM 1500", code: "DS", firstReferenceYear: 2014, lastReferenceYear: 2014, source: "https://static.nhtsa.gov/odi/tsbs/2015/MC-10148601-9999.pdf"),
         .init(brand: "Jeep", model: "Cherokee", code: "KL", firstReferenceYear: 2015, lastReferenceYear: 2015, source: "https://static.nhtsa.gov/odi/tsbs/2014/MC-10218194-9999.pdf"),
-        .init(brand: "Chrysler", model: "200", code: "UF", firstReferenceYear: 2015, lastReferenceYear: 2015, source: "https://static.nhtsa.gov/odi/tsbs/2014/MC-10218194-9999.pdf")
+        .init(brand: "Chrysler", model: "200", code: "UF", firstReferenceYear: 2015, lastReferenceYear: 2015, source: "https://static.nhtsa.gov/odi/tsbs/2014/MC-10218194-9999.pdf"),
+        .init(brand: "Alfa Romeo", model: "4C", code: "Серия 2013", firstReferenceYear: 2013, lastReferenceYear: 2013, source: "https://www.media.stellantis.com/uploads/em/2013/ALFA_ROMEO/Schede_tecniche/130916_AR_4C_techspec.pdf#page=1"),
+        .init(brand: "Fiat / Fiat Professional", model: "Tipo", code: "Франция 2020", firstReferenceYear: 2020, lastReferenceYear: 2020, source: "https://www.media.stellantis.com/uploads/fr/attachment/tarifpublicnouvellefiattipo5p_swau26novembre2020-5fc4db1420525.pdf#page=6"),
+        .init(brand: "Lancia", model: "Delta", code: "Германия 2008", firstReferenceYear: 2008, lastReferenceYear: 2008, source: "https://www.media.stellantis.com/de-de/lancia/press/neuer-lancia-delta-mit-attraktiven-preisen-spektrum-reicht-von-19-990-bis-30-200-euro-flexible-finanzierungs-und-leasingangebote"),
+        .init(brand: "Abarth", model: "595", code: "Серия 2016", firstReferenceYear: 2016, lastReferenceYear: 2016, source: "https://www.media.stellantis.com/em-en/abarth/press/the-new-595-line-up-even-more-abarth"),
+        .init(brand: "Dodge / RAM", model: "Grand Caravan", code: "RT", firstReferenceYear: 2014, lastReferenceYear: 2014, source: "https://static.nhtsa.gov/odi/tsbs/2015/MC-10216145-9999.pdf#page=1"),
+        .init(brand: "Dodge / RAM", model: "Journey", code: "JC", firstReferenceYear: 2014, lastReferenceYear: 2014, source: "https://static.nhtsa.gov/odi/tsbs/2015/MC-10216145-9999.pdf#page=1"),
+        .init(brand: "Chrysler", model: "Town & Country", code: "RT", firstReferenceYear: 2014, lastReferenceYear: 2014, source: "https://static.nhtsa.gov/odi/tsbs/2015/MC-10216145-9999.pdf#page=1"),
+        .init(brand: "Jeep", model: "Compass", code: "MK", firstReferenceYear: 2016, lastReferenceYear: 2016, source: "https://static.nhtsa.gov/odi/tsbs/2016/MC-10224668-9999.pdf#page=1"),
+        .init(brand: "Jeep", model: "Patriot", code: "MK", firstReferenceYear: 2016, lastReferenceYear: 2016, source: "https://static.nhtsa.gov/odi/tsbs/2016/MC-10224668-9999.pdf#page=1"),
+        .init(brand: "Peugeot", model: "Rifter", code: "Серия 2018", firstReferenceYear: 2018, lastReferenceYear: 2018, source: "https://www.media.stellantis.com/em-en/peugeot/press/new-peugeot-rifter-action"),
+        .init(brand: "Citroën", model: "Berlingo", code: "Van 2018", firstReferenceYear: 2018, lastReferenceYear: 2018, source: "https://www.media.stellantis.com/em-en/citroen/press/new-citroen-berlingo-van-designed-for-all-uses-and-dedicated-to-comfort")
     ]
 
     public static func generations(brand: String, model: String) -> [ReferenceGeneration] {

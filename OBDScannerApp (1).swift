@@ -893,7 +893,7 @@ final class OBDService: ObservableObject {
         return result
     }
 
-    func responderCodes() async throws -> ResponderDiagnostics {
+    func responderCodes(includeIdentity: Bool) async throws -> ResponderDiagnostics {
         guard canReadResponderCodes, !isWorking, let initial = standardOBDEvidence, initial.sessionID == sessionID else {
             throw OBDError.notConnected
         }
@@ -902,7 +902,7 @@ final class OBDService: ObservableObject {
         defer { isWorking = false }
         let id = sessionID
         return try await exclusive {
-            try await ResponderDiagnostics.capture(initial: initial,
+            try await ResponderDiagnostics.capture(initial: initial, includeIdentity: includeIdentity,
                 current: { self.sessionID == id && self.isConnected },
                 invalidate: { if self.sessionID == id { self.disconnect() } },
                 send: { try await self.command($0, timeout: 8) })
@@ -1367,7 +1367,7 @@ final class OBDService: ObservableObject {
     func makeDiagnosticPDF() throws -> URL {
         let page = CGRect(x: 0, y: 0, width: 595, height: 842)
         let renderer = UIGraphicsPDFRenderer(bounds: page)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("OBD-Scanner-Report-\(Int(Date().timeIntervalSince1970)).pdf")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("OBD-Scanner-Report-\(UUID().uuidString).pdf")
         let paragraphs = reportText.components(separatedBy: "\n")
         try renderer.writePDF(to: url) { context in
             var y: CGFloat = 48
@@ -2196,14 +2196,22 @@ struct ConnectView: View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
                 dashboardMetric(title: "Состояние", value: obd.isConnected && obd.hasScanned
-                    ? (obd.codes.isEmpty ? "Нет DTC" : "\(obd.codes.count) DTC") : "—", unit: "")
-                dashboardMetric(title: "Запас хода", value: "—", unit: "км")
+                    ? (obd.codes.isEmpty ? (obd.scanIncomplete || obd.milOn ? "Проверить" : "Нет DTC") : "\(obd.codes.count) DTC") : "—", unit: "")
+                dashboardMetric(title: "Температура ОЖ",
+                    value: obd.isConnected ? (obd.liveValues[0x05].map { String(format: "%.0f", $0) } ?? "—") : "—", unit: "°C")
             }
             HStack(spacing: 10) {
-                dashboardMetric(title: "Аккумулятор",
+                dashboardMetric(title: "Напряжение ЭБУ",
                     value: obd.isConnected ? (obd.liveValues[0x42].map { String(format: "%.1f", $0) } ?? "—") : "—", unit: "В")
                 dashboardMetric(title: "Масло",
                     value: obd.isConnected ? (obd.liveValues[0x5C].map { String(format: "%.0f", $0) } ?? "—") : "—", unit: "°C")
+            }
+            if let last = obd.liveSamples.last, obd.isConnected {
+                Text((obd.liveRunning ? "Мониторинг · " : "Последний замер · ") + last.date.formatted(date: .omitted, time: .standard))
+                    .font(.caption).foregroundStyle(Theme.text2)
+            } else if obd.isConnected {
+                Text("Для показаний откройте «Датчики» и запустите мониторинг.")
+                    .font(.caption).foregroundStyle(Theme.text2)
             }
         }
     }
@@ -2831,7 +2839,7 @@ struct DiagnosticsView: View {
                 }
             }
             .buttonStyle(GlowButtonStyle())
-            .disabled(!obd.isConnected || freezeLoading || obd.isWorking)
+            .dim(!obd.isConnected || freezeLoading || obd.isWorking)
             if !obd.freezeFrame.isEmpty {
                 ForEach(obd.freezeFrame) { item in
                     InfoRow(title: item.title, value: String(format: "%.1f %@", item.value, item.unit))
@@ -2943,7 +2951,7 @@ struct DiagnosticsView: View {
                 .font(.subheadline).foregroundStyle(Theme.bad).card()
         }
             if obd.scanIncomplete {
-                Label("Опрос неполный. Проверьте ответы по адресам CAN.", systemImage: "exclamationmark.triangle")
+                Label(obd.canReadResponderCodes ? "Опрос неполный. Проверьте ответы по адресам CAN." : "Опрос неполный. Часть данных не подтверждена.", systemImage: "exclamationmark.triangle")
                     .font(.subheadline).foregroundStyle(Theme.warn).card()
             } else if let m = obd.infoMessage {
                 Label(m, systemImage: "info.circle")
@@ -6113,6 +6121,8 @@ struct AddGarageVehicleView: View {
 private struct CANFaultCard: View {
     @EnvironmentObject private var obd: OBDService
     @State private var snapshot: ResponderDiagnostics?
+    @State private var baseline: ResponderDiagnostics?
+    @State private var includeIdentity = false
     @State private var reading = false
     @State private var message = ""
 
@@ -6123,8 +6133,17 @@ private struct CANFaultCard: View {
                 Text(obd.isConnected ? "Текущий протокол не передаёт адреса CAN. Используйте обычное чтение ошибок." : "После подключения по CAN здесь можно проверить ответы каждого адреса отдельно.")
                     .font(.footnote).foregroundStyle(Theme.text2)
             } else {
+                Toggle("Читать CAL ID, CVN и имя ЭБУ", isOn: $includeIdentity)
+                    .font(.subheadline).tint(Theme.accent).disabled(reading || obd.isWorking)
+                    .onChange(of: includeIdentity) { _ in
+                        snapshot = nil; baseline = nil; message = ""
+                    }
+                if includeIdentity {
+                    Text("Три дополнительных запроса Mode 09. Отчёт может содержать идентификаторы калибровок и имена блоков.")
+                        .font(.caption).foregroundStyle(Theme.text2)
+                }
                 Button(action: scan) {
-                    Label(reading ? "Опрос адресов…" : "Проверить ответы по адресам", systemImage: "point.3.connected.trianglepath.dotted")
+                    Label(reading ? "Опрос адресов…" : (baseline == nil ? "Проверить ответы по адресам" : "Повторить и сравнить"), systemImage: "list.bullet.rectangle")
                 }.buttonStyle(GhostButtonStyle()).disabled(reading || obd.isWorking)
                 if !message.isEmpty { Text(message).foregroundStyle(Theme.warn).font(.footnote) }
                 if let data = snapshot, data.session == obd.sessionID {
@@ -6142,12 +6161,21 @@ private struct CANFaultCard: View {
                     }
                     Text("Адрес ответа не определяет назначение блока. «Нет ответа» не исключает наличие ошибок.")
                         .font(.caption).foregroundStyle(Theme.text2)
-                    ShareLink(item: data.report) { Label("Поделиться без VIN", systemImage: "square.and.arrow.up") }
+                    ShareLink(item: data.report) { Label("Поделиться отчётом CAN", systemImage: "square.and.arrow.up") }
+                    if let first = baseline, let diff = try? data.changes(since: first) {
+                        Divider()
+                        Text("Изменения с первого опроса").font(.headline)
+                        Text(diff).font(.footnote).textSelection(.enabled)
+                        ShareLink(item: diff) { Label("Поделиться сравнением", systemImage: "square.and.arrow.up") }
+                    } else {
+                        Text("Для сравнения повторите опрос в том же подключении.")
+                            .font(.footnote).foregroundStyle(Theme.text2)
+                    }
                 }
             }
         }.card()
-        .onChange(of: obd.sessionID) { _ in snapshot = nil; message = ""; reading = false }
-        .onChange(of: obd.scanToken) { _ in snapshot = nil; message = "" }
+        .onChange(of: obd.sessionID) { _ in snapshot = nil; baseline = nil; message = ""; reading = false }
+        .onChange(of: obd.scanToken) { _ in snapshot = nil; baseline = nil; message = "" }
     }
 
     private func scan() {
@@ -6160,8 +6188,11 @@ private struct CANFaultCard: View {
             defer { if id == obd.sessionID { reading = false } }
             guard id == obd.sessionID, token == obd.scanToken else { return }
             do {
-                let value = try await obd.responderCodes()
-                if id == obd.sessionID, token == obd.scanToken { snapshot = value }
+                let value = try await obd.responderCodes(includeIdentity: includeIdentity)
+                if id == obd.sessionID, token == obd.scanToken {
+                    snapshot = value
+                    if baseline == nil { baseline = value }
+                }
             } catch {
                 if id == obd.sessionID {
                     message = "Нет подтверждённых ответов. Проверьте подключение и поддержку вывода заголовков CAN."
