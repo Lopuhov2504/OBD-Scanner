@@ -4595,28 +4595,35 @@ struct CompatibilityCatalogView: View {
     @AppStorage("vehicle.year") private var year = ""
     @AppStorage("vehicle.engine") private var engine = ""
 
+    private func normalized(_ value: String) -> String { value.uppercased().filter { $0.isLetter || $0.isNumber } }
+
     private func status(_ p: FunctionProfile) -> (String, Color) {
         let y = Int(year)
-        let hasVehicle = !make.isEmpty && !model.isEmpty && y != nil
-        guard hasVehicle else { return ("Заполните данные автомобиля", Theme.warn) }
-        guard p.vehicleMake != nil || p.vehicleModel != nil || p.yearFrom != nil || p.yearTo != nil || p.engineCode != nil else {
-            return ("Нет критериев совместимости", Theme.text2)
+        let hasVehicleCriteria = p.vehicleMake?.nilIfBlank != nil || p.vehicleModel?.nilIfBlank != nil || p.yearFrom != nil || p.yearTo != nil || p.engineCode?.nilIfBlank != nil
+        guard hasVehicleCriteria || p.ecuPartNumber?.nilIfBlank != nil else { return ("Нет критериев совместимости", Theme.text2) }
+        if p.vehicleMake?.nilIfBlank != nil && make.isEmpty { return ("Укажите марку автомобиля", Theme.warn) }
+        if p.vehicleModel?.nilIfBlank != nil && model.isEmpty { return ("Укажите модель автомобиля", Theme.warn) }
+        if (p.yearFrom != nil || p.yearTo != nil) && y == nil { return ("Укажите год выпуска", Theme.warn) }
+        if p.engineCode?.nilIfBlank != nil && engine.isEmpty { return ("Укажите код двигателя", Theme.warn) }
+        if let required = p.vehicleMake?.nilIfBlank, !make.localizedCaseInsensitiveContains(required) && !required.localizedCaseInsensitiveContains(make) { return ("Марка не совпадает", Theme.bad) }
+        if let required = p.vehicleModel?.nilIfBlank, !model.localizedCaseInsensitiveContains(required) && !required.localizedCaseInsensitiveContains(model) { return ("Модель не совпадает", Theme.bad) }
+        if let from = p.yearFrom, let y, y < from { return ("Год раньше диапазона профиля", Theme.bad) }
+        if let to = p.yearTo, let y, y > to { return ("Год позже диапазона профиля", Theme.bad) }
+        if let required = p.engineCode?.nilIfBlank, !normalized(engine).contains(normalized(required)) { return ("Двигатель не совпадает", Theme.bad) }
+        if let required = p.ecuPartNumber?.nilIfBlank {
+            let matchingECUs = kit.foundECUs.filter { ecu in
+                ecu.request.uppercased() == p.requestID.uppercased() && ecu.response.uppercased() == p.responseID.uppercased()
+            }
+            guard !matchingECUs.isEmpty else { return ("ECU ещё не обнаружен", Theme.warn) }
+            let partNumbers = matchingECUs.compactMap { ecu in
+                kit.ecuInfoByAddress[ecu.request]?.first(where: { $0.title == "Номер детали (производитель)" })?.value
+            }
+            guard !partNumbers.isEmpty else { return ("Прочитайте номер детали ECU", Theme.warn) }
+            guard partNumbers.contains(where: { normalized($0) == normalized(required) }) else { return ("Номер ECU не совпадает", Theme.bad) }
         }
-        if let requiredEngine = p.engineCode, !requiredEngine.isEmpty && engine.isEmpty {
-            return ("Укажите код двигателя для проверки", Theme.warn)
-        }
-        if let requiredECU = p.ecuPartNumber, !requiredECU.isEmpty {
-            return ("Требуется сверка номера ECU: \(requiredECU)", Theme.warn)
-        }
-        let matches = (p.vehicleMake == nil || p.vehicleMake!.localizedCaseInsensitiveContains(make) || make.localizedCaseInsensitiveContains(p.vehicleMake!))
-            && (p.vehicleModel == nil || p.vehicleModel!.localizedCaseInsensitiveContains(model) || model.localizedCaseInsensitiveContains(p.vehicleModel!))
-            && (p.yearFrom == nil || y! >= p.yearFrom!)
-            && (p.yearTo == nil || y! <= p.yearTo!)
-            && (p.engineCode == nil || engine.localizedCaseInsensitiveContains(p.engineCode!))
-        if !matches { return ("Не совпадает с указанным автомобилем", Theme.bad) }
-        return p.isVerified == true && p.evidenceSource?.isEmpty == false
-            ? ("Совместимость подтверждена источником", Theme.ok)
-            : ("Есть совпадение, нужна проверка", Theme.warn)
+        return p.isVerified == true && p.evidenceSource?.nilIfBlank != nil
+            ? ("Критерии совпали; требуется проверка на автомобиле", Theme.warn)
+            : ("Совпадение предварительное; профиль не подтверждён", Theme.warn)
     }
 
     var body: some View {
@@ -4633,17 +4640,15 @@ struct CompatibilityCatalogView: View {
                             Spacer()
                             Pill(text: result.0, color: result.1)
                         }
-                        Text([p.vehicleMake, p.vehicleModel, p.yearFrom.map { String($0) }, p.yearTo.map { String($0) }]
-                            .compactMap { $0 }.joined(separator: " · ").isEmpty ? "Автомобильные критерии не заданы" :
-                            [p.vehicleMake, p.vehicleModel, p.yearFrom.map(String.init), p.yearTo.map(String.init)].compactMap { $0 }.joined(separator: " · "))
+                        Text("ECU \(p.requestID) → \(p.responseID) · DID \(p.did)")
+                            .font(.system(.caption2, design: .monospaced)).foregroundStyle(Theme.text2)
+                        let vehicleCriteria = [p.vehicleMake, p.vehicleModel, p.yearFrom.map(String.init), p.yearTo.map(String.init), p.engineCode].compactMap { $0 }.joined(separator: " · ")
+                        Text(vehicleCriteria.isEmpty ? "Автомобильные критерии не заданы" : vehicleCriteria)
                             .font(.caption).foregroundStyle(Theme.text2)
-                        if let source = p.evidenceSource, !source.isEmpty {
-                            Text("Источник: \(source)").font(.caption2).foregroundStyle(Theme.text2)
-                        }
-                        if p.isVerified != true {
-                            Text("Не активируйте профиль до независимой проверки его применимости.")
-                                .font(.caption2).foregroundStyle(Theme.warn)
-                        }
+                        if let part = p.ecuPartNumber?.nilIfBlank { Text("Номер ECU: \(part)").font(.caption2).foregroundStyle(Theme.text2) }
+                        if let source = p.evidenceSource?.nilIfBlank { Text("Источник: \(source)").font(.caption2).foregroundStyle(Theme.text2) }
+                        Text("Совпадение критериев не гарантирует безопасность или работоспособность функции.")
+                            .font(.caption2).foregroundStyle(Theme.warn)
                     }.card()
                 }
             }
@@ -4651,37 +4656,53 @@ struct CompatibilityCatalogView: View {
     }
 }
 
-
 struct ECUProfileMatchView: View {
     @EnvironmentObject var kit: ServiceKit
     let ecu: ECUAddress
+    @AppStorage("vehicle.make") private var make = ""
+    @AppStorage("vehicle.model") private var model = ""
+    @AppStorage("vehicle.year") private var year = ""
+    @AppStorage("vehicle.engine") private var engine = ""
 
     private var items: [InfoItem] { kit.ecuInfoByAddress[ecu.request] ?? [] }
-    private var partNumber: String? {
-        items.first(where: { $0.title == "Номер детали (производитель)" })?.value
-    }
-    private var candidates: [(FunctionProfile, String)] {
-        kit.functions.filter {
-            $0.requestID.uppercased() == ecu.request.uppercased()
-                && $0.responseID.uppercased() == ecu.response.uppercased()
-        }.map { profile in
-            guard let required = profile.ecuPartNumber?.nilIfBlank else {
-                return (profile, "Адрес ECU совпадает; номер блока не задан в профиле")
-            }
-            guard let actual = partNumber?.nilIfBlank else {
-                return (profile, "Адрес совпадает; номер ECU ещё не прочитан")
-            }
-            let expected = required.uppercased().filter { $0.isLetter || $0.isNumber }
-            let received = actual.uppercased().filter { $0.isLetter || $0.isNumber }
-            return (profile, !expected.isEmpty && expected == received
-                ? "Номер ECU совпадает" : "Номер ECU не совпадает")
+    private var partNumber: String? { items.first(where: { $0.title == "Номер детали (производитель)" })?.value }
+    private func normalized(_ value: String) -> String { value.uppercased().filter { $0.isLetter || $0.isNumber } }
+
+    private func matchStatus(_ profile: FunctionProfile) -> String {
+        let actualPart = partNumber.map(normalized) ?? ""
+        let requiredPart = profile.ecuPartNumber.map(normalized) ?? ""
+        if !requiredPart.isEmpty {
+            guard !actualPart.isEmpty else { return "Сначала прочитайте номер ECU" }
+            guard actualPart == requiredPart else { return "Номер ECU не совпадает" }
         }
+        if let required = profile.vehicleMake?.nilIfBlank {
+            guard !make.isEmpty else { return "Не указана марка автомобиля" }
+            guard make.localizedCaseInsensitiveContains(required) || required.localizedCaseInsensitiveContains(make) else { return "Марка автомобиля не совпадает" }
+        }
+        if let required = profile.vehicleModel?.nilIfBlank {
+            guard !model.isEmpty else { return "Не указана модель автомобиля" }
+            guard model.localizedCaseInsensitiveContains(required) || required.localizedCaseInsensitiveContains(model) else { return "Модель автомобиля не совпадает" }
+        }
+        if let required = profile.yearFrom, let actual = Int(year), actual < required { return "Год выпуска вне диапазона профиля" }
+        if let required = profile.yearTo, let actual = Int(year), actual > required { return "Год выпуска вне диапазона профиля" }
+        if (profile.yearFrom != nil || profile.yearTo != nil), Int(year) == nil { return "Укажите год выпуска" }
+        if let required = profile.engineCode?.nilIfBlank {
+            guard !engine.isEmpty else { return "Укажите код двигателя" }
+            guard normalized(engine).contains(normalized(required)) else { return "Двигатель не совпадает" }
+        }
+        return profile.isVerified == true && profile.evidenceSource?.nilIfBlank != nil
+            ? "Критерии совпали; источник указан, нужна независимая проверка"
+            : "Критерии совпали; профиль не подтверждён"
+    }
+
+    private var candidates: [(FunctionProfile, String)] {
+        kit.functions.filter { $0.requestID.uppercased() == ecu.request.uppercased() && $0.responseID.uppercased() == ecu.response.uppercased() }
+            .map { ($0, matchStatus($0)) }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("Профили для этого блока")
-                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+            Text("Проверка профилей для этого блока").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
             if candidates.isEmpty {
                 Text("В каталоге нет профилей с адресом \(ecu.request) → \(ecu.response).")
                     .font(.caption).foregroundStyle(Theme.text2)
@@ -4690,16 +4711,16 @@ struct ECUProfileMatchView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(entry.element.0.name).font(.caption.weight(.semibold)).foregroundStyle(.white)
                         Text(entry.element.1).font(.caption2)
-                            .foregroundStyle(entry.element.1 == "Номер ECU совпадает" ? Theme.ok : Theme.warn)
+                            .foregroundStyle(entry.element.1.contains("не совпадает") || entry.element.1.contains("вне диапазона") ? Theme.bad : Theme.warn)
+                        if let source = entry.element.0.evidenceSource?.nilIfBlank { Text("Источник: \(source)").font(.caption2).foregroundStyle(Theme.text2) }
                     }
                 }
             }
-            Text(items.isEmpty
-                 ? "Идентификаторы этого блока ещё не прочитаны."
-                 : "Прочитано идентификаторов: \(items.count)")
+            Text(items.isEmpty ? "Идентификаторы этого блока ещё не прочитаны." : "Прочитано идентификаторов: \(items.count)")
                 .font(.caption2).foregroundStyle(Theme.text2)
-        }
-        .padding(.top, 4)
+            Text("Сопоставление отсекает неподходящие профили, но не доказывает безопасность кодирования.")
+                .font(.caption2).foregroundStyle(Theme.warn)
+        }.padding(.top, 4)
     }
 }
 
@@ -4708,22 +4729,21 @@ struct ECUScanReportView: View {
 
     private var exactPartMatches: Int {
         kit.foundECUs.reduce(0) { count, ecu in
-            let part = kit.ecuInfoByAddress[ecu.request]?
-                .first(where: { $0.title == "Номер детали (производитель)" })?.value
-            guard let actual = part?.uppercased().filter({ $0.isLetter || $0.isNumber }),
-                  !actual.isEmpty else { return count }
-            let matches = kit.functions.filter { profile in
-                guard profile.requestID.uppercased() == ecu.request.uppercased(),
-                      profile.responseID.uppercased() == ecu.response.uppercased(),
-                      let required = profile.ecuPartNumber?.uppercased().filter({ $0.isLetter || $0.isNumber }) else {
-                    return false
-                }
+            let part = kit.ecuInfoByAddress[ecu.request]?.first(where: { $0.title == "Номер детали (производитель)" })?.value
+            guard let actual = part?.uppercased().filter({ $0.isLetter || $0.isNumber }), !actual.isEmpty else { return count }
+            return count + kit.functions.filter { profile in
+                guard profile.requestID.uppercased() == ecu.request.uppercased(), profile.responseID.uppercased() == ecu.response.uppercased(),
+                      let required = profile.ecuPartNumber?.uppercased().filter({ $0.isLetter || $0.isNumber }) else { return false }
                 return !required.isEmpty && required == actual
-            }
-            return count + matches.count
+            }.count
         }
     }
 
+    private var profilesByAddress: Int {
+        kit.foundECUs.reduce(0) { count, ecu in
+            count + kit.functions.filter { $0.requestID.uppercased() == ecu.request.uppercased() && $0.responseID.uppercased() == ecu.response.uppercased() }.count
+        }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             SectionHeader(title: "Отчёт сканирования", subtitle: "Только обнаружение и чтение — без записи в блоки")
@@ -4736,6 +4756,11 @@ struct ECUScanReportView: View {
                 Label("Профилей в каталоге", systemImage: "doc.text")
                 Spacer()
                 Text("\(kit.functions.count)").foregroundStyle(.white).bold()
+            }
+            HStack {
+                Label("Профили по адресу ECU", systemImage: "doc.text.magnifyingglass")
+                Spacer()
+                Text("\(profilesByAddress)").foregroundStyle(.white).bold()
             }
             HStack {
                 Label("Точные совпадения номера ECU", systemImage: "checkmark.seal")
