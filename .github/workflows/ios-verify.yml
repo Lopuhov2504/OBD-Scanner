@@ -34,26 +34,10 @@ jobs:
         run: swift test --package-path DiagnosticCore --jobs 2
   build-device:
     needs: diagnostic-core-tests
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Select installed Xcode 26
-        run: |
-          set -euo pipefail
-          developer="$(python3 - <<'PY'
-          from pathlib import Path
-          import re
-          versions = {}
-          for app in Path('/Applications').glob('Xcode_26*.app'):
-              match = re.fullmatch(r'Xcode_(26(?:\.\d+)*)\.app', app.name)
-              if match:
-                  versions[tuple(map(int, match[1].split('.')))] = app
-          assert versions, 'No stable Xcode 26 installed'
-          print(versions[max(versions)] / 'Contents/Developer')
-          PY
-          )"
-          echo "DEVELOPER_DIR=$developer" | tee -a "$GITHUB_ENV"
       - name: Validate release toolchain
         run: |
           set -euo pipefail
