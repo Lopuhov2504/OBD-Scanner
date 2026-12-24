@@ -4930,6 +4930,7 @@ extension String {
 }
 
 struct CompatibilityCatalogView: View {
+    @EnvironmentObject var obd: OBDService
     @EnvironmentObject var kit: ServiceKit
     @AppStorage("vehicle.make") private var make = ""
     @AppStorage("vehicle.model") private var model = ""
@@ -4939,6 +4940,9 @@ struct CompatibilityCatalogView: View {
     private func status(_ p: FunctionProfile) -> (String, Color) {
         let y = Int(year)
         let hasVehicle = !make.isEmpty && !model.isEmpty && y != nil
+        guard obd.isConnected, obd.vin.count == 17 else {
+            return ("Подключите автомобиль и считайте VIN", Theme.warn)
+        }
         guard hasVehicle else { return ("Заполните данные автомобиля", Theme.warn) }
         guard p.vehicleMake != nil || p.vehicleModel != nil || p.yearFrom != nil || p.yearTo != nil || p.engineCode != nil else {
             return ("Нет критериев совместимости", Theme.text2)
@@ -4981,8 +4985,25 @@ struct CompatibilityCatalogView: View {
                         if let source = p.evidenceSource, !source.isEmpty {
                             Text("Источник: \(source)").font(.caption2).foregroundStyle(Theme.text2)
                         }
+                        if let state = kit.functionStates[p.id] {
+                            HStack {
+                                Text("Фактическое состояние ECU:")
+                                    .font(.caption).foregroundStyle(Theme.text2)
+                                Spacer()
+                                Pill(text: state ? "ВКЛЮЧЕНО" : "ВЫКЛЮЧЕНО",
+                                     color: state ? Theme.ok : Theme.warn)
+                            }
+                        }
+                        if let note = kit.functionMatchNotes[p.id] {
+                            Text(note)
+                                .font(.caption2)
+                                .foregroundStyle(note.hasPrefix("Подтверждено") ? Theme.ok : Theme.warn)
+                        } else {
+                            Text("Состояние будет прочитано после проверки совместимого ECU.")
+                                .font(.caption2).foregroundStyle(Theme.text2)
+                        }
                         if p.isVerified != true {
-                            Text("Не активируйте профиль до независимой проверки его применимости.")
+                            Text("Переключение записи заблокировано: профиль не подтверждён документацией и номером ECU.")
                                 .font(.caption2).foregroundStyle(Theme.warn)
                         }
                     }.card()
@@ -5389,7 +5410,7 @@ struct CodingView: View {
                         engine: UserDefaults.standard.string(forKey: "vehicle.engine") ?? "")
                 }
             } label: {
-                Label("Сопоставить функции с автомобилем", systemImage: "checkmark.seal")
+                Label("Считать состояния доступных функций", systemImage: "checkmark.seal")
             }
             .buttonStyle(GlowButtonStyle()).dim(blocked || obd.vin.count != 17 || kit.foundECUs.isEmpty)
 
