@@ -69,7 +69,16 @@ public enum ReferenceGenerationIndex {
         .init(brand: "Chrysler", model: "Voyager", code: "RU", firstReferenceYear: 2021, lastReferenceYear: 2021, source: "https://static.nhtsa.gov/odi/tsbs/2021/MC-10190680-9999.pdf#page=1"),
         .init(brand: "Jeep", model: "Gladiator", code: "Серия MY2020", firstReferenceYear: 2020, lastReferenceYear: 2020, source: "https://www.media.stellantis.com/em-en/jeep/press/all-new-2020-jeep-gladiator-the-most-capable-jeep-truck-ever"),
         .init(brand: "Peugeot", model: "408", code: "Великобритания 2023", firstReferenceYear: 2023, lastReferenceYear: 2023, source: "https://www.media.stellantis.com/uploads/uk/model-pricelist/peugeot408pricespecapr23-6455a509ae957.pdf#page=27"),
-        .init(brand: "Citroën", model: "C5 X", code: "Великобритания 2022", firstReferenceYear: 2022, lastReferenceYear: 2022, source: "https://www.media.stellantis.com/uploads/uk/model-pricelist/citroencarpricelistaug22-63049d5352060.pdf#page=41")
+        .init(brand: "Citroën", model: "C5 X", code: "Великобритания 2022", firstReferenceYear: 2022, lastReferenceYear: 2022, source: "https://www.media.stellantis.com/uploads/uk/model-pricelist/citroencarpricelistaug22-63049d5352060.pdf#page=41"),
+        .init(brand: "Alfa Romeo", model: "Giulietta", code: "MY2016", firstReferenceYear: 2016, lastReferenceYear: 2016, source: "https://www.media.stellantis.com/uploads/it/2016/ALFA-ROMEO/Listini/160601_Alfa_Romeo_Giulietta_Listino.pdf#page=2"),
+        .init(brand: "Fiat / Fiat Professional", model: "500L", code: "BF", firstReferenceYear: 2015, lastReferenceYear: 2015, source: "https://static.nhtsa.gov/odi/rcl/2017/RMISC-17V192-0394.pdf#page=1"),
+        .init(brand: "Lancia", model: "Voyager", code: "Германия 2013", firstReferenceYear: 2013, lastReferenceYear: 2013, source: "https://www.media.stellantis.com/de-de/lancia/press/lancia-auf-der-65-internationalen-automobilausstellung-in-frankfurt-2013"),
+        .init(brand: "Abarth", model: "500e", code: "Великобритания 2023", firstReferenceYear: 2023, lastReferenceYear: 2023, source: "https://www.media.stellantis.com/uk-en/abarth/press/all-new-abarth-500e-on-display-at-goodwood-festival-of-speed"),
+        .init(brand: "Dodge / RAM", model: "Dart", code: "PF", firstReferenceYear: 2013, lastReferenceYear: 2015, source: "https://static.nhtsa.gov/odi/tsbs/2015/MC-10148602-9999.pdf#page=1"),
+        .init(brand: "Chrysler", model: "PT Cruiser", code: "PT", firstReferenceYear: 2004, lastReferenceYear: 2010, source: "https://static.nhtsa.gov/odi/tsbs/2013/MC-10188643-9999.pdf#page=1"),
+        .init(brand: "Jeep", model: "Wrangler", code: "JL", firstReferenceYear: 2018, lastReferenceYear: 2018, source: "https://static.nhtsa.gov/odi/tsbs/2021/MC-10221200-9999.pdf#page=1"),
+        .init(brand: "Peugeot", model: "2008", code: "Польша 2023", firstReferenceYear: 2023, lastReferenceYear: 2023, source: "https://www.media.stellantis.com/uploads/pl/attachment/5818/cenniknowypeugeot2008-64942c985f7a3.pdf#page=20"),
+        .init(brand: "Citroën", model: "C3 Aircross", code: "Польша 2021", firstReferenceYear: 2021, lastReferenceYear: 2021, source: "https://www.media.stellantis.com/pl-pl/citroen/press/otwarcie-zamowien-na-nowego-citroena-c3-aircross")
     ]
 
     public static func generations(brand: String, model: String) -> [ReferenceGeneration] {

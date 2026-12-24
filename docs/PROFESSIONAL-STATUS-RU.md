@@ -98,3 +98,21 @@
 | Citroën | C5 X | [ESP · система стабилизации](https://www.media.stellantis.com/uploads/uk/model-pricelist/citroencarpricelistaug22-63049d5352060.pdf#page=36) |
 
 Это справочные записи, не готовые диагностические маршруты. Заводские каталоги маршрутов и идентификаторов остаются пустыми; ни одна новая запись не разрешает передачу команд. Добавлен регрессионный тест NineBrandCatalogExpansionTests. Статус сборки проверяется в Actions.
+
+## 1.1.9 · сборка 12 · документированные модули и конфигурации
+
+Справочник пополнен 9 периодами и 26 примерами силовых установок для девяти групп. Итого 60 периодов и 119 конфигураций; справочные периоды доступны у 56 из 126 моделей, конфигурации — у 56 из 126. Отсутствующие параметры мощности, объёма или коробки не заполнены догадками. Год презентации не равен модельному году; европейские и североамериканские версии разделяются по источникам.
+
+| Группа | Модель с новыми конфигурациями | Новая документальная запись компонента |
+|---|---|---|
+| Alfa Romeo | [Giulietta · MY2016](https://www.media.stellantis.com/uploads/it/2016/ALFA-ROMEO/Listini/160601_Alfa_Romeo_Giulietta_Listino.pdf#page=2) | [4C — BCM](https://static.nhtsa.gov/odi/tsbs/2015/MC-10144850-9999.pdf#page=1) |
+| Fiat / Fiat Professional | [500L · BF](https://www.fcapresskit.ca/2015/Contents/Press-Releases/PDFs/Fiat/500L/CN_2015_FIAT_500L_HS.pdf#page=1) | [500L — PCM](https://static.nhtsa.gov/odi/rcl/2017/RMISC-17V192-0394.pdf#page=1) |
+| Lancia | [Voyager · Германия 2013](https://www.media.stellantis.com/de-de/lancia/press/lancia-auf-der-65-internationalen-automobilausstellung-in-frankfurt-2013) | [Voyager — Блок управления подушками безопасности](https://www.mit.gov.it/sites/default/files/media/documentazione/2017-09/Bollettino%20semestrale%20di%20richiamo%20dei%20veicoli%20difettosi%20n33.pdf) |
+| Abarth | [500e · Великобритания 2023](https://www.media.stellantis.com/uk-en/abarth/press/all-new-abarth-500e-on-display-at-goodwood-festival-of-speed) | [500e — Комбинация приборов · индикация](https://rappel.conso.gouv.fr/fiche-rappel/49930/rapex) |
+| Dodge / RAM | [Dart · PF](https://www.media.stellantis.com/pl-pl/fiat/press/dodge-trafia-w-dziesi%C4%85tk%C4%99-z-ca%C5%82kowicie-nowym-samochodem-kompaktowym-modelem-dodge-dart) | [Dart — PCM](https://static.nhtsa.gov/odi/tsbs/2015/MC-10148602-9999.pdf#page=1) |
+| Chrysler | [PT Cruiser · PT](https://s3.amazonaws.com/chryslermedia.iconicweb.com/mediasite/specs/2009_ChryslerPTCruiserSpecifications_WN.pdf#page=6) | [PT Cruiser — PCM](https://static.nhtsa.gov/odi/tsbs/2013/MC-10188643-9999.pdf#page=1) |
+| Jeep | [Wrangler · JL](https://www.media.stellantis.com/pl-pl/jeep/press/nowy-jeep-wrangler) | [Wrangler — PCM](https://static.nhtsa.gov/odi/tsbs/2021/MC-10221200-9999.pdf#page=1) |
+| Peugeot | [2008 · Польша 2023](https://www.media.stellantis.com/uploads/pl/attachment/5818/cenniknowypeugeot2008-64942c985f7a3.pdf#page=20) | [2008 — ECU двигателя](https://www.rsa.ie/services/vehicle-owners/automotive-market-surveillance-authority-(amsa)/recalls-by-manufacturer-(2025)) |
+| Citroën | [C3 Aircross · Польша 2021](https://www.media.stellantis.com/pl-pl/citroen/press/otwarcie-zamowien-na-nowego-citroena-c3-aircross) | [C3 Aircross — ECU двигателя](https://www.rsa.ie/services/vehicle-owners/automotive-market-surveillance-authority-(amsa)/recalls-by-manufacturer-(2025)) |
+
+Итого 43 справочные записи компонентов. Новые записи описывают применимость конкретных бюллетеней и отзывов, а не все автомобили указанного года. Для Lancia, Abarth, Peugeot и Citroën диапазон в соответствующем отзыве относится к датам производства, а не модельным годам; использовать только как подсказку и сверять применимость по заводским данным. В записи Abarth описана комбинация приборов/индикация, а не установленный тип электронного контроллера. Номера аппаратуры, CAN-адреса, протоколы и DID не подтверждены. Заводские каталоги диагностических маршрутов, ассоциаций и идентификаторов остаются пустыми; выпуск команд не разрешён. Добавлен тест DocumentedModuleExpansionTests.
