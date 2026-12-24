@@ -5138,6 +5138,7 @@ enum WK2CatalogData {
 }
 
 struct WK2VehicleCatalogView: View {
+    @EnvironmentObject var obd: OBDService
     @State private var selectedCategory = "Все"
     @AppStorage("vehicle.make") private var make = ""
     @AppStorage("vehicle.model") private var model = ""
@@ -5152,24 +5153,34 @@ struct WK2VehicleCatalogView: View {
             && (model.localizedCaseInsensitiveContains("wk2") || model.localizedCaseInsensitiveContains("grand cherokee"))
             && (engine.localizedCaseInsensitiveContains("3.6") || engine.localizedCaseInsensitiveContains("pentastar"))
     }
+
+    /// Каталог становится активным только в живой сессии с валидным VIN,
+    /// а не от одного ручного выбора модели/года.
+    private var connectedVehicleActive: Bool {
+        guard obd.isConnected else { return false }
+        let vin = obd.vin.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return isWK2Profile && ((try? VINCatalogLookup.normalizedVIN(vin)) != nil)
+    }
+
     private var filtered: [WK2CatalogEntry] {
         let base = selectedCategory == "Все" ? WK2CatalogData.entries : WK2CatalogData.entries.filter { $0.category == selectedCategory }
-        return isWK2Profile ? base : []
+        return connectedVehicleActive ? base : []
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "Каталог Jeep Grand Cherokee WK2 3.6", subtitle: isWK2Profile ? "Подобран под выбранный профиль автомобиля" : "Выберите профиль Jeep Grand Cherokee WK2 3.6 в карточке автомобиля")
-            if isWK2Profile {
+            SectionHeader(title: "Каталог Jeep Grand Cherokee WK2 3.6", subtitle: connectedVehicleActive ? "Активен по подключённому автомобилю и VIN" : "Подключите автомобиль и считайте VIN")
+            if connectedVehicleActive {
                 HStack(spacing: 8) {
+                    Pill(text: "АВТОМОБИЛЬ ПОДКЛЮЧЁН", color: Theme.ok)
                     Pill(text: "Профиль совпадает", color: Theme.ok)
                     Pill(text: trim.isEmpty ? "Комплектация не указана" : trim, color: Theme.accent)
                     if !year.isEmpty { Pill(text: year, color: Theme.text2) }
                 }
-                Text("Профиль совпадает по введённым данным: Jeep Grand Cherokee WK2 · двигатель: \(engine.isEmpty ? "не указан" : engine) · год: \(year.isEmpty ? "не указан" : year) · комплектация: \(trim.isEmpty ? "не указана" : trim). Это предварительное сопоставление, а не автоматическое подтверждение поколения, оборудования или совместимости блоков.")
+                Text("Каталог активирован по живому соединению и VIN: \(obd.vin). Профиль Jeep Grand Cherokee WK2 3.6 сопоставлен с подключённым автомобилем. Доступность каждого пункта подтверждается только ответом конкретного ECU.")
                     .font(.caption).foregroundStyle(Theme.text2)
             } else {
-                Text("Каталог включится после выбора профиля Jeep Grand Cherokee WK2 с двигателем 3.6 Pentastar в карточке «Автомобиль».")
+                Text(obd.isConnected ? "VIN считан, но профиль или двигатель не совпадает с каталогом WK2 3.6. Проверьте карточку автомобиля." : "Каталог включится после подключения автомобиля и чтения VIN.")
                     .font(.caption).foregroundStyle(Theme.text2)
             }
             Text("Охват справочника: WK2, включая Overland; фактическая доступность зависит от года, рынка, установленных блоков, опций и версии ПО. Комплектация не выводится достоверно только по названию модели.")
@@ -5184,7 +5195,7 @@ struct WK2VehicleCatalogView: View {
                     }
                 }
             }
-            Text(isWK2Profile ? "Записей в справочном каталоге: \(filtered.count)" : "Каталог ожидает выбора автомобиля")
+            Text(connectedVehicleActive ? "Каталог активен · записей: \(filtered.count)" : "Каталог ожидает подтверждённый VIN подключённого автомобиля")
                 .font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
             ForEach(filtered) { item in
                 VStack(alignment: .leading, spacing: 5) {
