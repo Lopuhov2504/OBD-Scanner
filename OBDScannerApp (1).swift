@@ -4968,6 +4968,36 @@ struct CompatibilityCatalogView: View {
     @AppStorage("vehicle.model") private var model = ""
     @AppStorage("vehicle.year") private var year = ""
     @AppStorage("vehicle.engine") private var engine = ""
+    @State private var activatingLiveMode = false
+    @State private var liveModeMessage = ""
+
+    private var liveModeReady: Bool {
+        obd.isConnected && obd.vin.count == 17 && !kit.foundECUs.isEmpty
+    }
+
+    private func activateLiveMode() {
+        guard obd.isConnected else {
+            liveModeMessage = "Сначала подключите адаптер."
+            return
+        }
+        activatingLiveMode = true
+        liveModeMessage = ""
+        Task { @MainActor in
+            await kit.scanECUs(obd: obd)
+            guard obd.vin.count == 17 else {
+                activatingLiveMode = false
+                liveModeMessage = "VIN не прочитан. Выполните чтение VIN и повторите."
+                return
+            }
+            for ecu in kit.foundECUs {
+                await kit.readECUInfo(request: ecu.request, response: ecu.response, obd: obd)
+            }
+            activatingLiveMode = false
+            liveModeMessage = kit.foundECUs.isEmpty
+                ? "Ответ ECU не подтверждён. Каталог остаётся справочным."
+                : "Режим подключённого автомобиля активирован. Доступность функций определяется по ответам ECU."
+        }
+    }
 
     private func status(_ p: FunctionProfile) -> (String, Color) {
         let y = Int(year)
@@ -5000,10 +5030,21 @@ struct CompatibilityCatalogView: View {
         VStack(alignment: .leading, spacing: 10) {
             if kit.functions.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Справочный каталог WK2")
+                    Text(liveModeReady ? "Режим подключённого автомобиля" : "Справочный каталог WK2")
                         .font(.headline).foregroundStyle(.white)
-                    Text("Записи видны сразу, но не считаются подтверждёнными функциями. После VIN и фактического ответа ECU приложение сопоставит маршрут, номер блока и покажет доступное чтение.")
+                    Text(liveModeReady
+                         ? "VIN и ответ ECU получены. Ниже показаны функции, для которых ещё требуется подтверждённый OEM-маршрут. Неподтверждённые команды не отправляются."
+                         : "Нажмите активацию после подключения адаптера: приложение считает VIN, найдёт отвечающие ECU и прочитает их идентификаторы.")
                         .font(.footnote).foregroundStyle(Theme.text2)
+                    Button(action: activateLiveMode) {
+                        Label(activatingLiveMode ? "Активация…" : (liveModeReady ? "Обновить данные автомобиля" : "Активировать режим автомобиля"),
+                              systemImage: liveModeReady ? "arrow.clockwise.circle" : "car.side.and.arrow.right")
+                    }
+                    .buttonStyle(GlowButtonStyle())
+                    .disabled(activatingLiveMode || !obd.isConnected)
+                    if !liveModeMessage.isEmpty {
+                        Text(liveModeMessage).font(.caption).foregroundStyle(liveModeReady ? Theme.ok : Theme.warn)
+                    }
                     ForEach(WK2ReferenceCatalog.entries) { item in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
@@ -5012,8 +5053,10 @@ struct CompatibilityCatalogView: View {
                                 Pill(text: item.module, color: Theme.warn)
                             }
                             Text(item.note).font(.caption).foregroundStyle(Theme.text2)
-                            Text("Ожидает подтверждения VIN / ECU · запись отключена")
-                                .font(.caption2).foregroundStyle(Theme.warn)
+                            Text(liveModeReady
+                                 ? "ECU найден · ожидается подтверждение маршрута (item.module) · запись отключена"
+                                 : "Ожидает подтверждения VIN / ECU · запись отключена")
+                                .font(.caption2).foregroundStyle(liveModeReady ? Theme.ok : Theme.warn)
                         }
                         .padding(10)
                         .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
