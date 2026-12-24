@@ -34,10 +34,26 @@ jobs:
         run: swift test --package-path DiagnosticCore --jobs 2
   build-device:
     needs: diagnostic-core-tests
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Select installed Xcode 26
+        run: |
+          set -euo pipefail
+          developer="$(python3 - <<'PY'
+          from pathlib import Path
+          import re
+          versions = {}
+          for app in Path('/Applications').glob('Xcode_26*.app'):
+              match = re.fullmatch(r'Xcode_(26(?:\.\d+)*)\.app', app.name)
+              if match:
+                  versions[tuple(map(int, match[1].split('.')))] = app
+          assert versions, 'No stable Xcode 26 installed'
+          print(versions[max(versions)] / 'Contents/Developer')
+          PY
+          )"
+          echo "DEVELOPER_DIR=$developer" | tee -a "$GITHUB_ENV"
       - name: Validate release toolchain
         run: |
           set -euo pipefail
@@ -145,6 +161,7 @@ jobs:
     if: ${{ !cancelled() && needs.build-device.result == 'success' && (needs.capture-simulator.result == 'success' || needs.capture-simulator.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: OBD-Scanner-unsigned
@@ -160,11 +177,19 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import os, plistlib, hashlib, re
+          import os, plistlib, hashlib, re, json
           from pathlib import Path
           from zipfile import ZipFile
           ipa = Path("release/OBD-Scanner-unsigned.ipa")
           assert ipa.is_file() and ipa.stat().st_size > 100_000, "Missing or empty IPA"
+          report = {"commit": os.environ["GITHUB_SHA"], "run_id": os.environ["GITHUB_RUN_ID"],
+                    "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"], "sha256": hashlib.sha256(ipa.read_bytes()).hexdigest(),
+                    "size_bytes": ipa.stat().st_size, "signing": "unsigned build", "simulator": os.environ["SIMULATOR_RESULT"]}
+          project = Path("project.yml").read_text()
+          def expected_setting(key):
+              match = re.search(r'^\s*' + re.escape(key) + r':\s*"([^"]+)"\s*$', project, re.M)
+              assert match, f"Missing project setting: {key}"
+              return match[1]
           with ZipFile(ipa) as z:
               assert z.testzip() is None, "Damaged IPA"
               root = "Payload/OBD Scanner.app/"
@@ -182,20 +207,34 @@ jobs:
               manifest = plistlib.loads(z.read(root+"PrivacyInfo.xcprivacy"))
               assert manifest["NSPrivacyTracking"] is False
               assert any(item["NSPrivacyAccessedAPIType"] == "NSPrivacyAccessedAPICategoryUserDefaults" for item in manifest["NSPrivacyAccessedAPITypes"])
+              assert info["CFBundleShortVersionString"] == expected_setting("MARKETING_VERSION")
+              assert info["CFBundleVersion"] == expected_setting("CURRENT_PROJECT_VERSION")
+              report.update(version=info["CFBundleShortVersionString"], build=info["CFBundleVersion"],
+                            bundle_id=info["CFBundleIdentifier"], sdk=info["DTSDKName"],
+                            minimum_ios=info["MinimumOSVersion"])
               print("Device archive:",info["CFBundleShortVersionString"],info["CFBundleVersion"])
           if os.environ["SIMULATOR_RESULT"] == "success":
               digests = set()
+              report["screenshots"] = {}
               for name in ("01-auto", "02-bluetooth", "03-wifi", "04-diagnostics", "05-live-data", "06-auto-bottom", "07-service", "08-professional"):
                   shot = Path("screenshots") / (name + ".png")
                   assert shot.is_file() and shot.stat().st_size > 1000, f"Missing screenshot {name}"
                   data = shot.read_bytes()
                   assert data.startswith(b"\x89PNG\r\n\x1a\n"), f"Invalid PNG {name}"
                   digests.add(hashlib.sha256(data).digest())
+                  report["screenshots"][shot.name] = hashlib.sha256(data).hexdigest()
               assert len(digests) >= 6, "Unexpected repeated simulator screens"
               print("Unsigned IPA and simulator screenshots verified")
           else:
               print("Unsigned IPA verified; simulator intentionally skipped")
+          Path("release/verification.json").write_text(json.dumps(report, indent=2) + "\n")
           PY
+      - name: Upload verification report
+        uses: actions/upload-artifact@v4
+        with:
+          name: OBD-Scanner-verification
+          path: release/verification.json
+          if-no-files-found: error
       - name: Publish validation summary
         run: |
           echo '### OBD Scanner iOS build' >> "$GITHUB_STEP_SUMMARY"
