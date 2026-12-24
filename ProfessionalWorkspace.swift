@@ -30,27 +30,37 @@ private struct AdapterSupportEntry: Identifiable {
     let standardOBD: String
     let extendedCAN: String
     let bcm: String
+    let readFunctions: String
+    let writeFunctions: String
     let note: String
 }
 
 private enum AdapterSupportCatalog {
     static let entries: [AdapterSupportEntry] = [
         .init(id: "rokodil-scanx", name: "Rokodil ScanX", transport: "Bluetooth 4.2 · ELM327 v1.5",
-              standardOBD: "Да", extendedCAN: "Не подтверждено",
-              bcm: "Не подтверждено для Jeep WK2",
-              note: "Базовый OBD-II: двигатель, PID и стандартные ответы."),
+              standardOBD: "Да", extendedCAN: "Нет подтверждения MS-CAN/CAN-IHS",
+              bcm: "Нет подтверждения для Jeep WK2",
+              readFunctions: "Двигатель, PID, стандартные DTC",
+              writeFunctions: "Нет: стандартная запись заблокирована",
+              note: "Базовый OBD-II адаптер. Название ScanX не доказывает доступ к BCM."),
         .init(id: "vlinker-ms", name: "Vgate vLinker MS / MC+", transport: "Bluetooth LE",
               standardOBD: "Да", extendedCAN: "Кандидат для MS-CAN",
-              bcm: "Требует физической проверки",
-              note: "Поддержка WK2 2014+ заявлена совместимыми диагностическими приложениями; маршрут BCM проверяется отдельно."),
+              bcm: "Чтение — после физической проверки маршрута",
+              readFunctions: "OBD-II, ECU-ID, DTC; BCM — только при ответе CAN-IHS",
+              writeFunctions: "Только подтверждённые профили ECU и процедуры",
+              note: "Совместимость WK2 2014+ заявляется сторонними FCA-инструментами; в нашем приложении маршрут проверяется фактически."),
         .init(id: "vlinker-fs", name: "Vgate vLinker FS", transport: "USB / Bluetooth · зависит от версии",
               standardOBD: "Да", extendedCAN: "HS/MS-CAN зависит от версии",
-              bcm: "Требует физической проверки",
-              note: "Не все версии одинаковы; приложение должно подтвердить фактический протокол."),
+              bcm: "Чтение — требует подтверждения версии и шины",
+              readFunctions: "OBD-II, ECU-ID, DTC; расширенные сети — по версии",
+              writeFunctions: "Не активируется без подтверждённого ECU-профиля",
+              note: "Разные версии FS имеют разный транспорт и набор CAN-возможностей."),
         .init(id: "obdlink-mxp", name: "OBDLink MX+", transport: "Bluetooth",
               standardOBD: "Да", extendedCAN: "MS-CAN/SW-CAN для Ford/GM",
-              bcm: "Для FCA/Jeep не подтверждено",
-              note: "Наличие MS-CAN само по себе не доказывает доступ к CAN-IHS Jeep."),
+              bcm: "FCA/Jeep BCM не подтверждён",
+              readFunctions: "OBD-II и производительские данные при поддержке приложения",
+              writeFunctions: "В нашем приложении — только подтверждённые процедуры",
+              note: "Поддержка MS-CAN для Ford/GM не означает поддержку CAN-IHS Jeep."),
     ]
 
     static func match(_ name: String) -> AdapterSupportEntry? {
@@ -77,18 +87,13 @@ private struct AdapterSupportCard: View {
             if let current {
                 Text(current.name).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                 Text(current.transport).font(.caption).foregroundStyle(Theme.text2)
-                HStack {
-                    Text("Стандартный OBD-II"); Spacer()
-                    Text(current.standardOBD).foregroundStyle(Theme.ok)
-                }
-                HStack {
-                    Text("Расширенная CAN-сеть"); Spacer()
-                    Text(current.extendedCAN).foregroundStyle(Theme.warn)
-                }
-                HStack {
-                    Text("BCM Jeep WK2"); Spacer()
-                    Text(current.bcm).foregroundStyle(Theme.warn)
-                }
+                HStack { Text("Стандартный OBD-II"); Spacer(); Text(current.standardOBD).foregroundStyle(Theme.ok) }
+                HStack { Text("Расширенная CAN-сеть"); Spacer(); Text(current.extendedCAN).foregroundStyle(Theme.warn) }
+                HStack { Text("BCM Jeep WK2"); Spacer(); Text(current.bcm).foregroundStyle(Theme.warn) }
+                Text("Чтение: \(current.readFunctions)")
+                    .font(.caption).foregroundStyle(Theme.text2)
+                Text("Изменение: \(current.writeFunctions)")
+                    .font(.caption).foregroundStyle(Theme.warn)
                 Text(current.note).font(.caption2).foregroundStyle(Theme.text2)
             } else {
                 Text(obd.isConnected
