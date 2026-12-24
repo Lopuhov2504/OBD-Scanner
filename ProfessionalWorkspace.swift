@@ -577,6 +577,29 @@ struct ProfessionalWorkspaceView: View {
                  ? "Для поиска документированных ECU заполните поколение, год и двигатель."
                  : "Профиль выбран. Документированных соответствий ECU и протоколов пока нет.")
                 .font(.caption).foregroundStyle(Theme.warn)
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Охват справочника по маркам", systemImage: "square.grid.3x3")
+                    .font(.subheadline.bold())
+                ForEach(ProCatalog.brands, id: \.self) { item in
+                    HStack {
+                        Text(item)
+                            .font(.caption)
+                        Spacer()
+                        Text("\(ProCatalog.families.count) категорий")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.text2)
+                        Text("СПРАВОЧНО")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(Theme.warn)
+                    }
+                }
+                Text("Категории показываются для всех девяти марочных групп. Доступ к чтению появляется только у отдельно подтверждённого профиля; запись и изменяющие операции не активируются автоматически.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.text2)
+            }
+            .proField()
+
+
             Text("Перечень является навигационным шаблоном, а не результатом опроса ECU.")
                 .font(.caption)
                 .foregroundStyle(Theme.text2)
