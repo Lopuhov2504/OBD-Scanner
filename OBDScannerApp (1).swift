@@ -4929,6 +4929,38 @@ extension String {
     }
 }
 
+private struct WK2CatalogReference: Identifiable {
+    let id: String
+    let name: String
+    let module: String
+    let note: String
+}
+
+private enum WK2ReferenceCatalog {
+    // Справочные записи показываются сразу; адреса/DID не выдумываются.
+    // Реальное чтение включается только после подтверждения маршрута и ECU.
+    static let entries: [WK2CatalogReference] = [
+        .init(id: "wk2-bcm-lighting", name: "Конфигурация освещения", module: "BCM",
+              note: "Фары, автоматический свет и региональная логика. Требуется подтверждённый BCM-маршрут."),
+        .init(id: "wk2-bcm-rear-lamps", name: "Конфигурация задних фонарей EU / US", module: "BCM",
+              note: "Справочная функция до подтверждения адреса и номера детали BCM."),
+        .init(id: "wk2-bcm-daytime-running-lamps", name: "Дневные ходовые огни", module: "BCM",
+              note: "Фактическое состояние определяется только чтением совместимого BCM."),
+        .init(id: "wk2-bcm-auto-lock", name: "Автоматическая блокировка дверей", module: "BCM",
+              note: "Доступность зависит от рынка, комплектации и версии ПО BCM."),
+        .init(id: "wk2-bcm-comfort", name: "Комфортное закрытие / открытие", module: "BCM",
+              note: "Команды записи не отправляются без подтверждённой процедуры."),
+        .init(id: "wk2-cluster-language", name: "Язык и единицы приборной панели", module: "Приборная панель",
+              note: "Проверяется по совместимому блоку приборной панели и идентификаторам."),
+        .init(id: "wk2-hvac-comfort", name: "Комфортные функции климатической системы", module: "HVAC",
+              note: "Требуется подтверждение маршрута HVAC и установленного оборудования."),
+        .init(id: "wk2-uconnect-options", name: "Опции Uconnect / мультимедиа", module: "Uconnect",
+              note: "Доступность зависит от конкретного головного устройства и рынка."),
+        .init(id: "wk2-drive-assistance", name: "Системы помощи водителю", module: "ADAS",
+              note: "Наличие подтверждается фактическим сканированием блоков.")
+    ]
+}
+
 struct CompatibilityCatalogView: View {
     @EnvironmentObject var obd: OBDService
     @EnvironmentObject var kit: ServiceKit
@@ -4967,8 +4999,27 @@ struct CompatibilityCatalogView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if kit.functions.isEmpty {
-                Text("Каталог пока пуст. Добавьте или импортируйте профили с точными критериями автомобиля и источником документации. Приложение не будет придумывать скрытые функции.")
-                    .font(.footnote).foregroundStyle(Theme.text2)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Справочный каталог WK2")
+                        .font(.headline).foregroundStyle(.white)
+                    Text("Записи видны сразу, но не считаются подтверждёнными функциями. После VIN и фактического ответа ECU приложение сопоставит маршрут, номер блока и покажет доступное чтение.")
+                        .font(.footnote).foregroundStyle(Theme.text2)
+                    ForEach(WK2ReferenceCatalog.entries) { item in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(item.name).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                                Spacer()
+                                Pill(text: item.module, color: Theme.warn)
+                            }
+                            Text(item.note).font(.caption).foregroundStyle(Theme.text2)
+                            Text("Ожидает подтверждения VIN / ECU · запись отключена")
+                                .font(.caption2).foregroundStyle(Theme.warn)
+                        }
+                        .padding(10)
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+                .card()
             } else {
                 ForEach(kit.functions) { p in
                     let result = status(p)
