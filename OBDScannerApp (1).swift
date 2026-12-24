@@ -5357,6 +5357,26 @@ struct CodingView: View {
             SectionHeader(title: "Автоматическое обнаружение блоков")
             Text("Текущий автопоиск проверяет только диапазон 7E0–7E7 (обычно силовые блоки). Он не является поиском BCM на Jeep WK2. Для BCM нужен отдельный подтверждённый профиль адресации FCA/Chrysler и совместимый адаптер; приложение не будет угадывать адреса и выдавать отсутствие ответа за отсутствие блока.")
                 .font(.footnote).foregroundStyle(Theme.text2).card()
+
+            Button {
+                Task {
+                    // Полный read-only сценарий для проверки подключённого автомобиля:
+                    // поиск ECU → идентификаторы → состояния подтверждённых профилей.
+                    await kit.scanECUs(obd: obd)
+                    guard obd.isConnected, !kit.foundECUs.isEmpty else { return }
+                    await kit.readAllFoundECUIdentifiers(obd: obd)
+                    guard obd.isConnected else { return }
+                    await kit.scanCompatibleFunctions(obd: obd,
+                        make: UserDefaults.standard.string(forKey: "vehicle.make") ?? "",
+                        model: UserDefaults.standard.string(forKey: "vehicle.model") ?? "",
+                        year: UserDefaults.standard.string(forKey: "vehicle.year") ?? "",
+                        engine: UserDefaults.standard.string(forKey: "vehicle.engine") ?? "")
+                }
+            } label: {
+                Label("Проверить скрытые функции (только чтение)", systemImage: "checkmark.shield")
+            }
+            .buttonStyle(GhostButtonStyle())
+            .dim(blocked || obd.vin.count != 17)
             Button {
                 Task { await kit.scanECUs(obd: obd) }
             } label: {
