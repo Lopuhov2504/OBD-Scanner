@@ -5054,7 +5054,7 @@ struct CompatibilityCatalogView: View {
                             }
                             Text(item.note).font(.caption).foregroundStyle(Theme.text2)
                             Text(liveModeReady
-                                 ? "ECU найден · ожидается подтверждение маршрута (item.module) · запись отключена"
+                                 ? "ECU найден · ожидается подтверждение маршрута \(item.module) · запись отключена"
                                  : "Ожидает подтверждения VIN / ECU · запись отключена")
                                 .font(.caption2).foregroundStyle(liveModeReady ? Theme.ok : Theme.warn)
                         }
