@@ -3424,7 +3424,7 @@ extension OBDService {
         stopLive()
         return try await exclusive { () async throws -> T in
             do {
-                for setup in ["ATSH\(request)", "ATCRA\(response)"] {
+                for setup in ["ATCAF1", "ATSH\(request)", "ATCRA\(response)"] {
                     let raw = try await command(setup)
                     try ELMConfigurationPlan.validateAcknowledgement(raw, command: setup)
                 }
