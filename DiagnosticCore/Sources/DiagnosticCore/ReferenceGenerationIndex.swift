@@ -78,7 +78,11 @@ public enum ReferenceGenerationIndex {
         .init(brand: "Chrysler", model: "PT Cruiser", code: "PT", firstReferenceYear: 2004, lastReferenceYear: 2010, source: "https://static.nhtsa.gov/odi/tsbs/2013/MC-10188643-9999.pdf#page=1"),
         .init(brand: "Jeep", model: "Wrangler", code: "JL", firstReferenceYear: 2018, lastReferenceYear: 2018, source: "https://static.nhtsa.gov/odi/tsbs/2021/MC-10221200-9999.pdf#page=1"),
         .init(brand: "Peugeot", model: "2008", code: "Польша 2023", firstReferenceYear: 2023, lastReferenceYear: 2023, source: "https://www.media.stellantis.com/uploads/pl/attachment/5818/cenniknowypeugeot2008-64942c985f7a3.pdf#page=20"),
-        .init(brand: "Citroën", model: "C3 Aircross", code: "Польша 2021", firstReferenceYear: 2021, lastReferenceYear: 2021, source: "https://www.media.stellantis.com/pl-pl/citroen/press/otwarcie-zamowien-na-nowego-citroena-c3-aircross")
+        .init(brand: "Citroën", model: "C3 Aircross", code: "Польша 2021", firstReferenceYear: 2021, lastReferenceYear: 2021, source: "https://www.media.stellantis.com/pl-pl/citroen/press/otwarcie-zamowien-na-nowego-citroena-c3-aircross"),
+        .init(brand: "Alfa Romeo", model: "MiTo", code: "955", firstReferenceYear: 2008, lastReferenceYear: 2015, source: "https://www.bosch-repair-service.com/en/engine-control-unit/bosch/edc16c39-0281015573001/"),
+        .init(brand: "Lancia", model: "Delta", code: "844", firstReferenceYear: 2008, lastReferenceYear: 2014, source: "https://www.bosch-repair-service.com/en/engine-control-unit/bosch/edc16c39-0281015573001/"),
+        .init(brand: "Peugeot", model: "207", code: "A7", firstReferenceYear: 2006, lastReferenceYear: 2010, source: "https://www.bosch-repair-service.com/en/engine-control-unit/bosch/edc16c34-0281012465001/"),
+        .init(brand: "Citroën", model: "C3", code: "A31", firstReferenceYear: 2005, lastReferenceYear: 2009, source: "https://www.bosch-repair-service.com/en/engine-control-unit/bosch/edc16c34-0281012621001/")
     ]
 
     public static func generations(brand: String, model: String) -> [ReferenceGeneration] {

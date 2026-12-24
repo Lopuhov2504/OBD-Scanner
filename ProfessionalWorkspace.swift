@@ -230,6 +230,10 @@ struct ProfessionalWorkspaceView: View {
                                     documented: ProCatalog.families.first(where: { $0.0 == ecu })
                                         .flatMap { VehicleECUFamily(rawValue: $0.1) }
                                         .map { DocumentedECUIndex.references(brand: brand, model: model,
+                                            year: Int(year), family: $0) } ?? [],
+                                    partReferences: ProCatalog.families.first(where: { $0.0 == ecu })
+                                        .flatMap { VehicleECUFamily(rawValue: $0.1) }
+                                        .map { DocumentedECUPartIndex.references(brand: brand, model: model,
                                             year: Int(year), family: $0) } ?? [])
             }
         }
@@ -809,6 +813,7 @@ struct ProfessionalWorkspaceView: View {
             Text("Модели с поколениями: \(summary.modelsWithGenerations) из \(summary.modelCount)")
             Text("Модели с двигателями: \(summary.modelsWithPowertrains) из \(summary.modelCount)")
             Text("Ссылки на ECU в документах: \(DocumentedECUIndex.entries.count)")
+            Text("Справочные номера деталей ECU: \(DocumentedECUPartIndex.entries.count)")
             Text("Подтверждённые соответствия ECU + протокол: \(summary.documentedECUCount)")
             Text("Проверено на автомобилях: \(summary.vehicleTestedCount)")
             if !ECUCommunityAddressIndex.references(brand: brand).isEmpty {
@@ -891,6 +896,61 @@ private struct ProfessionalECUView: View {
     let connected: Bool
     let associations: [VehicleECUAssociation]
     let documented: [DocumentedECUReference]
+    let partReferences: [DocumentedECUPartReference]
+    @State private var partQuery = ""
+
+    init(ecuName: String, brand: String, model: String, connected: Bool,
+         associations: [VehicleECUAssociation], documented: [DocumentedECUReference],
+         partReferences: [DocumentedECUPartReference]) {
+        self.ecuName = ecuName
+        self.brand = brand
+        self.model = model
+        self.connected = connected
+        self.associations = associations
+        self.documented = documented
+        self.partReferences = partReferences
+    }
+
+    private var partCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Label("Справочная сверка номера детали", systemImage: "number.square")
+                .font(.headline)
+            Text("Сверка локальная. Совпадение не подтверждает установку, исправность или взаимозаменяемость и не разрешает команды.")
+                .font(.caption).foregroundStyle(Theme.warn)
+            if partReferences.isEmpty {
+                Text("Нет документированных номеров для выбранных модели, года и системы.")
+                    .font(.caption).foregroundStyle(Theme.text2)
+            } else {
+                TextField("Номер с этикетки или из документа", text: $partQuery)
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+                    .proField()
+                    .onChange(of: partQuery) { value in
+                        if value.count > 64 { partQuery = String(value.prefix(64)) }
+                    }
+                if !partQuery.isEmpty {
+                    Text(displayedParts.isEmpty ? "Точное совпадение не найдено. Это не означает несовместимость." : "Совпадений в документах: \(displayedParts.count)")
+                        .font(.caption).foregroundStyle(Theme.text2)
+                    Button("Очистить") { partQuery = "" }
+                        .font(.caption)
+                }
+                ForEach(displayedParts) { item in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(item.number).font(.system(.headline, design: .monospaced))
+                        Text(item.module + " · " + item.kind.displayName).font(.caption.bold())
+                        Text(item.yearBasis.displayName + ": \(item.years.lowerBound)–\(item.years.upperBound)")
+                            .font(.caption)
+                        Text(item.condition).font(.caption).foregroundStyle(Theme.text2)
+                        if let url = URL(string: item.source) { Link("Открыть источник", destination: url) }
+                    }.proField()
+                }
+            }
+        }.proCard()
+    }
+
+    private var displayedParts: [DocumentedECUPartReference] {
+        partQuery.isEmpty ? partReferences : DocumentedECUPartIndex.matches(partQuery, within: partReferences)
+    }
 
     private let sections: [(String, String)] = [
         ("Ошибки DTC", "Стандартные ошибки OBD-II доступны в основной вкладке «Диагностика». Расширенные ошибки этого ECU пока не реализованы."),
@@ -924,6 +984,8 @@ private struct ProfessionalECUView: View {
                         if let url = URL(string: item.source) { Link("Документ производителя", destination: url) }
                     }.proCard()
                 }
+                partCard
+
                 if associations.isEmpty {
                     Text("ECU и протокол: не подтверждены для выбранного профиля.")
                         .font(.caption).foregroundStyle(Theme.warn)
