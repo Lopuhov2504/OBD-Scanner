@@ -23,6 +23,87 @@ private enum ProCatalog {
     ]
 }
 
+private struct AdapterSupportEntry: Identifiable {
+    let id: String
+    let name: String
+    let transport: String
+    let standardOBD: String
+    let extendedCAN: String
+    let bcm: String
+    let note: String
+}
+
+private enum AdapterSupportCatalog {
+    static let entries: [AdapterSupportEntry] = [
+        .init(id: "rokodil-scanx", name: "Rokodil ScanX", transport: "Bluetooth 4.2 · ELM327 v1.5",
+              standardOBD: "Да", extendedCAN: "Не подтверждено",
+              bcm: "Не подтверждено для Jeep WK2",
+              note: "Базовый OBD-II: двигатель, PID и стандартные ответы."),
+        .init(id: "vlinker-ms", name: "Vgate vLinker MS / MC+", transport: "Bluetooth LE",
+              standardOBD: "Да", extendedCAN: "Кандидат для MS-CAN",
+              bcm: "Требует физической проверки",
+              note: "Поддержка WK2 2014+ заявлена совместимыми диагностическими приложениями; маршрут BCM проверяется отдельно."),
+        .init(id: "vlinker-fs", name: "Vgate vLinker FS", transport: "USB / Bluetooth · зависит от версии",
+              standardOBD: "Да", extendedCAN: "HS/MS-CAN зависит от версии",
+              bcm: "Требует физической проверки",
+              note: "Не все версии одинаковы; приложение должно подтвердить фактический протокол."),
+        .init(id: "obdlink-mxp", name: "OBDLink MX+", transport: "Bluetooth",
+              standardOBD: "Да", extendedCAN: "MS-CAN/SW-CAN для Ford/GM",
+              bcm: "Для FCA/Jeep не подтверждено",
+              note: "Наличие MS-CAN само по себе не доказывает доступ к CAN-IHS Jeep."),
+    ]
+
+    static func match(_ name: String) -> AdapterSupportEntry? {
+        let value = name.lowercased()
+        if value.contains("rokodil") || value.contains("scanx") { return entries[0] }
+        if value.contains("vlinker") && (value.contains("ms") || value.contains("mc")) { return entries[1] }
+        if value.contains("vlinker") && value.contains("fs") { return entries[2] }
+        if value.contains("obdlink") && value.contains("mx") { return entries[3] }
+        return nil
+    }
+}
+
+private struct AdapterSupportCard: View {
+    @EnvironmentObject private var obd: OBDService
+
+    private var current: AdapterSupportEntry? {
+        AdapterSupportCatalog.match(obd.connectedAdapterName)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("ВОЗМОЖНОСТИ АДАПТЕРА")
+                .font(.caption.weight(.bold)).foregroundStyle(Theme.accent)
+            if let current {
+                Text(current.name).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                Text(current.transport).font(.caption).foregroundStyle(Theme.text2)
+                HStack {
+                    Text("Стандартный OBD-II"); Spacer()
+                    Text(current.standardOBD).foregroundStyle(Theme.ok)
+                }
+                HStack {
+                    Text("Расширенная CAN-сеть"); Spacer()
+                    Text(current.extendedCAN).foregroundStyle(Theme.warn)
+                }
+                HStack {
+                    Text("BCM Jeep WK2"); Spacer()
+                    Text(current.bcm).foregroundStyle(Theme.warn)
+                }
+                Text(current.note).font(.caption2).foregroundStyle(Theme.text2)
+            } else {
+                Text(obd.isConnected
+                     ? "Модель адаптера не распознана. Название не является доказательством поддержки BCM."
+                     : "Подключите адаптер — приложение определит известную модель и покажет её возможности.")
+                    .font(.caption).foregroundStyle(Theme.text2)
+            }
+            Text("BCM считается доступным только после фактического ответа ECU. VIN и название адаптера не открывают BCM автоматически.")
+                .font(.caption2).foregroundStyle(Theme.warn)
+        }
+        .padding(10)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
 struct ProfessionalWorkspaceView: View {
     @EnvironmentObject private var obd: OBDService
     @AppStorage("pro.vehicle.brand") private var brand = ""
@@ -613,6 +694,7 @@ struct ProfessionalWorkspaceView: View {
             Label(obd.isConnected ? "Адаптер подключён" : "Нет соединения с адаптером",
                   systemImage: obd.isConnected ? "checkmark.circle.fill" : "antenna.radiowaves.left.and.right")
                 .foregroundStyle(obd.isConnected ? Theme.ok : Theme.text2)
+            AdapterSupportCard()
             Picker("Протокол при следующем подключении", selection: $obd.preferredStandardProtocol) {
                 ForEach(StandardProtocolSelection.allCases) { choice in
                     Text(choice.title).tag(choice)
