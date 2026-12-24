@@ -7,7 +7,7 @@ public enum ReleaseChecks {
     // Profile-supplied strings never grant permission to enter a session or write.
     public static func permits(_ command: String, confirmedClear: Bool = false) -> Bool {
         let fixed: Set<String> = ["ATZ","ATE0","ATL0","ATS0","ATS1","ATH0","ATH1","ATAT1","ATSP0","ATM0",
-                                  "ATDPN","ATDP","ATI","STPR","STPBRR","ATCRA","3E00","03","07","0A",
+                                  "ATDPN","ATDP","ATI","STPR","STPBRR","ATCRA","ATCAF1","3E00","03","07","0A",
                                   "0902","0904","0906","090A"]
         if fixed.contains(command) { return true }
         if command == "04" { return confirmedClear }
